@@ -183,6 +183,22 @@ class CatalogConfig(_Section):
     #: share of a tool's examples that must have an argument for it to be required
     required_share: float
     max_tools: int
+    #: the model describes the flagged turns one after another and sees
+    #: the (operation, object) kinds found so far, at most this many. It
+    #: picks one of them or gives a new one. With 0 every turn is described
+    #: on its own, and the turns run in parallel.
+    known_kinds: int
+    #: conversations described side by side. Each sees the kinds found in
+    #: the batches before it and in its own earlier turns. 1 is strictly
+    #: one after another. Set it to the number of model endpoints or more.
+    describe_batch: int
+    #: how many of those are the kinds used last. The rest are the most
+    #: common ones, which come first in the list.
+    recent_kinds: int
+    #: the model words each call itself and then picks a known kind. The
+    #: call takes that kind only when the two are at least this similar by
+    #: embedding cosine. Under it the call keeps its own words as a new kind.
+    kind_similarity: float
     #: the conversations are resampled this many times, and a tool is kept
     #: if it reaches the support threshold in ``min_stability`` of them.
     #: 0 skips the check.

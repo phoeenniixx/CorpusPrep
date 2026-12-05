@@ -3,6 +3,7 @@
 import hashlib
 import os
 import sqlite3
+import threading
 
 import numpy as np
 
@@ -21,11 +22,16 @@ class Embedder:
     def __init__(self, cfg: EmbeddingsConfig, cache_dir: str):
         self.cfg = cfg
         os.makedirs(cache_dir, exist_ok=True)
-        self._db = sqlite3.connect(os.path.join(cache_dir, "embeddings.sqlite"))
+        self._db = sqlite3.connect(os.path.join(cache_dir, "embeddings.sqlite"), check_same_thread=False)
         self._db.execute("CREATE TABLE IF NOT EXISTS vectors (key TEXT PRIMARY KEY, vector BLOB)")
+        self._lock = threading.Lock()
 
     def embed(self, texts: list[str]) -> np.ndarray:
-        """Return one row per text, in the order given."""
+        """Return one row per text, in the order given. Safe to call from several threads."""
+        with self._lock:
+            return self._embed(texts)
+
+    def _embed(self, texts: list[str]) -> np.ndarray:
         texts = [(self.cfg.prefix + t)[: self.cfg.max_chars] for t in texts]
         keys = [hashlib.sha256(f"{self.cfg.model}\n{t}".encode()).hexdigest() for t in texts]
         vectors = {}

@@ -11,7 +11,9 @@ from corpus_prep.schema import Conversation, Turn
 
 TYPES = entities.default_types()
 # the stability check and the catalog steps are off here and switched on by the tests that cover them
-CFG = load_config(overrides=["catalog.merge_similarity=0.7", "catalog.resamples=0", "catalog.steps=[]"]).catalog
+CFG = load_config(
+    overrides=["catalog.merge_similarity=0.7", "catalog.resamples=0", "catalog.steps=[]", "catalog.describe_batch=1"]
+).catalog
 
 
 def conv(conv_id, *turns):
@@ -51,6 +53,7 @@ class StubLLM:
     ):
         self.name, self.fail_naming, self.objects = name, fail_naming, objects or {}
         self.pick_back = None  # agent message -> the tool picked for it, for the pick-back test
+        self.match = None  # the known kind it picks whenever that is offered
         self.argument_text = "the order number"  # its description of every argument
         self.id_label = id_label or (lambda value: "Order ID")
         self.details, self.facts = list(details), list(facts)
@@ -79,6 +82,8 @@ class StubLLM:
             if marker in prompt:
                 obj = replacement
         answer = {"operation": "cancel" if "cancelled" in message else "look_up", "object": obj}
+        if "kind" in schema["properties"]:
+            answer["kind"] = self.match if self.match in schema["properties"]["kind"]["enum"] else "new"
         answer["facts"] = self.facts
         if "details" in schema["properties"]:
             answer["details"] = self.details
@@ -152,6 +157,27 @@ def test_quoted_fact_becomes_an_enum_field_with_the_values_seen_twice():
     # each turn keeps only the quote that stands in it, and "lost" was seen once
     # and the agent states one of the two kept values after 4 of the 5 calls
     assert tool["result"]["order_status"] == {"type": "enum", "values": ["shipped", "delayed"], "filled": 0.8}
+
+
+@pytest.mark.parametrize("statuses, result", [(["shipped", "shipped", "great", "great"], ["shipped"]), (["great"] * 4, None)])
+def test_result_value_agents_say_everywhere_is_removed(statuses, result):
+    """Agents say "great" after half the look-ups and in every closing turn, "shipped" only after look-ups."""
+
+    def status_conv(k, status):
+        return conv(
+            f"c{k}",
+            ("C", f"my order is ab{1000 + k}5"),
+            ("A", f"I pulled up your order, it is {status}"),
+            ("C", "thanks"),
+            ("A", "Great, have a nice day"),
+        )
+
+    convs = [status_conv(k, s) for k, s in enumerate(statuses)]
+    llm = StubLLM(facts=[{"label": "order status", "value": v} for v in ("shipped", "great")])
+    [tool] = build(convs, llm, cfg=CFG.model_copy(update={"steps": ["result_values"]}))["tools"]
+    # a field with no value left goes with them
+    assert tool["result"].get("order_status", {}).get("values") == result
+    assert tool["removed_result_values"] == {"order_status": ["great"]}
 
 
 @pytest.mark.parametrize("stated, kept", [(2, False), (4, True)])
@@ -330,6 +356,59 @@ def test_tool_the_model_cannot_pick_back_joins_another_or_goes(seen_as, keep_sha
     assert len(catalog["tools"][0]["support"]) == (5 if merges else 3)
     assert [m["by"] for m in catalog["merges"]] == ["pick_back"] * merges
     assert [d["reason"] for d in catalog["dropped"]] == dropped
+
+
+def test_pick_back_merge_keeps_the_name_of_the_larger_tool():
+    """The model takes the 3 look-ups for cancellations, and the 2 cancellations for cancellations."""
+    convs = [order_conv(k) for k in range(3)] + [cancel_conv(k) for k in range(2)]
+    llm = StubLLM(fail_naming=True)
+    llm.pick_back = lambda message: "cancel_booking"
+    catalog = build(convs, llm, cfg=CFG.model_copy(update={"steps": [{"pick_back": {"examples": 2}}]}))
+    [tool] = catalog["tools"]
+    assert (tool["name"], len(tool["support"])) == ("look_up_order", 5)
+
+
+@pytest.mark.parametrize(
+    "match, similarity, tools, used",
+    [
+        ("look up order", 0.0, {"look_up_order": 5}, True),
+        # "cancel booking" shares no word with "look up order", so the pick does not count
+        ("look up order", 0.5, {"look_up_order": 3, "cancel_booking": 2}, False),
+        (None, 0.0, {"look_up_order": 3, "cancel_booking": 2}, None),
+    ],
+)
+def test_turn_takes_a_kind_found_in_earlier_turns_when_the_model_picks_it(match, similarity, tools, used):
+    """The model words the last two turns as a cancellation and picks ``match`` from the list."""
+    convs = [order_conv(k) for k in range(3)] + [cancel_conv(k) for k in range(2)]
+    llm = StubLLM(fail_naming=True)
+    llm.match = match
+    catalog = build(convs, llm, cfg=CFG.model_copy(update={"kind_similarity": similarity}))
+    assert {t["name"]: len(t["support"]) for t in catalog["tools"]} == tools
+    assert catalog["kind_picks"] == (
+        [{"said": "cancel booking", "picked": "look up order", "similarity": 0.0, "used": used, "turns": 2}] if match else []
+    )
+    offered = [s["properties"].get("kind", {}).get("enum") for s in llm.schemas]
+    assert offered[:2] == [None, ["look up order", "new"]]
+    if not match:
+        assert offered[4] == ["look up order", "cancel booking", "new"]
+
+def test_conversations_of_one_batch_see_only_the_kinds_of_earlier_batches():
+    convs = [order_conv(k) for k in range(3)] + [cancel_conv(k) for k in range(2)]
+    llm = StubLLM(fail_naming=True)
+    catalog = build(convs, llm, cfg=CFG.model_copy(update={"describe_batch": 2}))
+    offered = [s["properties"].get("kind", {}).get("enum") for s in llm.schemas]
+    # the fourth conversation is the first cancellation, and the third look-up shares its batch
+    assert offered == [None, None, ["look up order", "new"], ["look up order", "new"], ["look up order", "cancel booking", "new"]]
+    assert {t["name"]: len(t["support"]) for t in catalog["tools"]} == {"look_up_order": 3, "cancel_booking": 2}
+
+
+@pytest.mark.parametrize("recent, shown", [(0, ["look up order"]), (1, ["cancel booking"])])
+def test_list_of_known_kinds_holds_the_most_common_and_the_latest(recent, shown):
+    """One slot. Three look-ups came first, then a cancellation, and the last turn sees the list."""
+    convs = [order_conv(k) for k in range(3)] + [cancel_conv(k) for k in range(2)]
+    llm = StubLLM(fail_naming=True)
+    build(convs, llm, cfg=CFG.model_copy(update={"known_kinds": 1, "recent_kinds": recent}))
+    assert llm.schemas[4]["properties"]["kind"]["enum"] == [*shown, "new"]
 
 
 @pytest.mark.parametrize(

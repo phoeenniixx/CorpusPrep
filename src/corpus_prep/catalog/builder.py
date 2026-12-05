@@ -63,17 +63,50 @@ def build_catalog(
     by_id = {c.id: c for c in convs}
     todo = sorted((c for c in convs if flagged.get(c.id)), key=lambda c: c.id)
 
-    def describe_all(conv):
-        answers, since = [], 0
+    found = Counter()  # (operation, object) -> calls described as it so far
+    latest = {}  # the same kinds as keys, the one used last at the end
+    picks = Counter()  # (the model's words, the entry it picked, their cosine, whether the entry was used) -> turns
+
+    def describe_all(conv, found, latest):
+        """Describe one conversation's flagged turns. Returns the answers, the kinds used and the picks."""
+        found, latest = found.copy(), dict(latest)  # this conversation's own view, the caller's is shared
+        answers, kinds, picks, since = [], [], [], 0
         for i in sorted(flagged[conv.id]):
+            # the most common kinds, then the latest of the others. A tie goes to the kind seen first.
+            known = [kind for kind, _ in found.most_common(max(cfg.known_kinds - cfg.recent_kinds, 0))]
+            known += [kind for kind in reversed(latest) if kind not in known][: cfg.known_kinds - len(known)]
             try:
-                answers.append(describe(llm, conv, i, cfg, since))
+                d = describe(llm, conv, i, cfg, since, known)
+                kind = d.pop("kind")
+                if kind and kind != (d["operation"], d["object"]):
+                    # the model's own words must be close to the entry it picked
+                    said, entry = (" ".join(k).replace("_", " ") for k in ((d["operation"], d["object"]), kind))
+                    a, b = _unit(embedder.embed([said, entry]))
+                    used = float(a @ b) >= cfg.kind_similarity
+                    picks.append((said, entry, round(float(a @ b), 3), used))
+                    if used:
+                        d["operation"], d["object"] = kind
+                kind = (cfg.same_operations.get(d["operation"], d["operation"]), d["object"])
+                kinds.append(kind)
+                found[kind] += 1
+                latest[kind] = latest.pop(kind, None)  # moves it to the end
+                answers.append(d)
             except LLMError:
                 answers.append(None)
             since = i
-        return answers
+        return answers, kinds, picks
 
-    described = [d for answers in llm.map(describe_all, todo) for d in answers]
+    # The conversations of one batch run side by side. Each sees the kinds of
+    # the batches before it and its own, so the result does not depend on timing.
+    described = []
+    batch = cfg.describe_batch if cfg.known_kinds else len(todo)
+    for start in range(0, len(todo), max(batch, 1)):
+        for answers, kinds, new_picks in llm.map(lambda c: describe_all(c, found, latest), todo[start : start + batch]):
+            described += answers
+            picks.update(new_picks)
+            for kind in kinds:
+                found[kind] += 1
+                latest[kind] = latest.pop(kind, None)
     failed = described.count(None)
     described = [d for d in described if d is not None]
     _specify(described)
@@ -188,15 +221,22 @@ def build_catalog(
         "flagged_turns": sum(len(turns) for turns in flagged.values()),
         "described": len(described),
         "failed": failed,
+        "kind_picks": [
+            {"said": said, "picked": entry, "similarity": similarity, "used": used, "turns": n}
+            for (said, entry, similarity, used), n in picks.most_common()
+        ],
         "tools": tools,
         "merges": merges,
         "dropped": dropped,
     }
 
 
-def describe(llm, conv: Conversation, i: int, cfg: CatalogConfig, since: int = 0) -> dict:
+def describe(llm, conv: Conversation, i: int, cfg: CatalogConfig, since: int = 0, kinds=()) -> dict:
     """Ask the model what the agent did in a system right before turn ``i``.
 
+    - Kinds: ``kinds`` are the (operation, object) pairs found in earlier
+      turns. The model gives its own operation and object and then picks
+      the entry that says the same, or "new". ``kind`` is that entry or ``None``.
     - Typed values: the model picks inputs from the values said before the
       turn and outputs from the values new in the turn, and labels each.
       Inputs are offered from turn ``since`` on (the call before this one),
@@ -228,6 +268,20 @@ def describe(llm, conv: Conversation, i: int, cfg: CatalogConfig, since: int = 0
     }
     properties = {"operation": {"type": "string", "enum": cfg.operations}, "object": {"type": "string"}}
     values, fields = "", []
+    kind_names = [f"{operation.replace('_', ' ')} {obj}" for operation, obj in kinds]
+    found = kind = ""
+    if kinds:
+        # after operation and object, so the model words those before it picks an entry
+        properties["kind"] = {"type": "string", "enum": [*kind_names, "new"]}
+        found = (
+            "\nWhat agents did in the system in earlier transcripts:\n"
+            + "\n".join(f"- {name}" for name in kind_names)
+            + "\n"
+        )
+        kind = (
+            "- kind: the entry of that list that says the same as your operation and object. "
+            'Answer "new" if no entry does.\n'
+        )
     if known:
         values += "\nValues said before the agent's next message:\n" + "\n".join(f"- {v}" for v in known) + "\n"
         fields.append(
@@ -261,6 +315,8 @@ def describe(llm, conv: Conversation, i: int, cfg: CatalogConfig, since: int = 0
         history=history or "(the conversation starts here)",
         turn=conv.turns[i].text,
         values=values,
+        found=found,
+        kind=kind,
         operations=", ".join(cfg.operations),
         fields="\n".join(fields),
     )
@@ -289,6 +345,7 @@ def describe(llm, conv: Conversation, i: int, cfg: CatalogConfig, since: int = 0
     return {
         "conv": conv.id,
         "turn": i,
+        "kind": kinds[kind_names.index(answer["kind"])] if answer.get("kind") in kind_names else None,
         "operation": answer["operation"],
         "object": _words(answer["object"]) or "record",
         "inputs": typed(answer.get("inputs", []), known) + quoted(answer.get("details", []), earlier),

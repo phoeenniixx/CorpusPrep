@@ -84,5 +84,8 @@ class PickBack(CatalogStep):
         out = []
         for tool in kept:
             joining = [t for t in tools if t["name"] not in own and picked[t["name"]] == tool["name"]]
-            out.append(ctx["join"](tool, joining, "pick_back") if joining else tool)
+            # the best supported of them gives the name
+            lead = max([tool, *joining], key=lambda t: len(t["support"]))
+            rest = [t for t in (tool, *joining) if t is not lead]
+            out.append(ctx["join"](lead, rest, "pick_back") if rest else lead)
         return out

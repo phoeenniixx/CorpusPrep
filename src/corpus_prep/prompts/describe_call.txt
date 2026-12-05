@@ -5,9 +5,9 @@ Transcript so far:
 
 The agent's next message:
 AGENT: {turn}
-{values}
+{values}{found}
 Answer in these fields.
 - operation: what the agent did in the system. One of: {operations}.
 - object: the kind of record or thing the agent did it to, as one or two plain lowercase words, such as "invoice" or "appointment". Never put a name, a number or any other value here.
-{fields}
+{kind}{fields}
 - facts: what the system showed the agent, as far as the agent's next message passes it on in plain words, such as a status, a level, a category or whether something is available. Give each a label of one to three lowercase words, such as "invoice status", and as value the exact one to four words from the agent's next message, such as "overdue". Leave out names, numbers, dates and prices. Use an empty list if the message passes on no such fact.
