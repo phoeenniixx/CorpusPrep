@@ -1,0 +1,11 @@
+# Two Kaggle T4 GPUs, one Ollama server each, as scripts/kaggle_setup.sh starts them.
+# Pass with --config config/kaggle.yaml.
+
+models:
+  endpoints:
+    - http://127.0.0.1:11434
+    - http://127.0.0.1:11435
+  unload_every: 0                 # Kaggle has 30 GB of RAM, so the reloads are not worth their time
+
+embeddings:
+  endpoint: http://127.0.0.1:11434

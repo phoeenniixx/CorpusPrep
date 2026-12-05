@@ -1,0 +1,11 @@
+You are reading a transcript of a human support agent talking to a customer. The customer's messages are numbered.
+
+Transcript:
+{transcript}
+
+Goals the company handles:
+{goals}
+
+Answer in these fields.
+- goal: the goal on the list that this customer has. Answer "none" if no goal on the list fits.
+- turn: the number of the first customer message that makes the goal clear.

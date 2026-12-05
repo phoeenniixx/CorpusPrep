@@ -1,0 +1,10 @@
+A support agent wrote this message in a text chat. It will be read aloud on a phone call.
+
+The message:
+{text}
+
+Rewrite it so it can be spoken.
+- Say no web address. Tell the customer the link or the details will be sent to them instead.
+- Use at most {max_words} words.
+- Keep every name, number, date, amount and other value exactly as it is written.
+- Keep the meaning and add nothing.

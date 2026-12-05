@@ -1,0 +1,8 @@
+A program wrote the steps a support agent follows for one customer goal. They are correct but read stiffly.
+
+Goal: {goal}
+
+Steps:
+{steps}
+
+Rewrite each step as one clear instruction to the agent. Keep the order and the number of steps. Keep every tool name exactly as it is written, such as check_order. Keep every thing the agent asks for or tells the customer, and every condition such as "if needed". Add no step and no detail of your own.

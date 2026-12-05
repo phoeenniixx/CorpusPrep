@@ -1,0 +1,9 @@
+A human support agent used this back-office tool and then told the customer what it showed.
+
+Tool: {name}. {description}
+
+What the agent said after using it:
+{window}
+
+For each field below, pick the value the tool showed the agent. Answer "none" if the agent's words do not give that field.
+{fields}

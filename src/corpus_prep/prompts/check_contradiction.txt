@@ -1,0 +1,7 @@
+A company has this rule:
+{policy}
+
+A support agent of that company said this to a customer:
+{sentence}
+
+Does what the agent said disagree with the rule? It disagrees if it is about the same thing and states another number, limit or condition than the rule. It does not disagree if it is about something else.

@@ -1,0 +1,12 @@
+You are reading a transcript of a human support agent talking to a customer. Right before the agent's next message, the agent used one back-office tool that the transcript does not show. Pick that tool.
+
+Transcript so far:
+{history}
+
+The agent's next message:
+AGENT: {turn}
+
+Tools:
+{tools}
+
+Answer with the name of the tool the agent used right before that message. Answer "none" if no tool on the list fits.

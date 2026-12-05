@@ -1,0 +1,12 @@
+A support agent uses a back-office tool. Write a name and a description for the tool.
+
+What the tool does: {operation} {object}
+What the agent types in: {arguments}
+What the tool shows: {result}
+
+Messages the agent sent right after using the tool:
+{examples}
+
+Answer in these fields.
+- name: two to four lowercase words joined by underscores, starting with a verb, such as "send_invoice". No customer names and no values.
+- description: one sentence saying what the tool does and when the agent uses it.

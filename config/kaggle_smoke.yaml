@@ -1,0 +1,26 @@
+# The smoke run on Kaggle: 10 conversations per corpus in the export slice.
+# It checks the setup end to end and gives the real time per model call.
+
+models:
+  endpoints:
+    - http://127.0.0.1:11434
+    - http://127.0.0.1:11435
+  unload_every: 0
+
+embeddings:
+  endpoint: http://127.0.0.1:11434
+
+placement:
+  label_sample: 100               # under classifier.min_train_turns, so the classifier is skipped
+
+corpora:
+  abcd:
+    split:
+      caps: {train: 200, dev: 2, held_out: 2}
+      reconstruction: 20
+      slice_train: 6
+  taskmaster2:
+    split:
+      caps: {train: 200, dev: 2, held_out: 2}
+      reconstruction: 20
+      slice_train: 6

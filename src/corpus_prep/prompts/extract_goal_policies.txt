@@ -1,0 +1,9 @@
+You are reading a transcript of a human support agent talking to a customer.
+
+Transcript:
+{transcript}
+
+Answer in these fields.
+- goal_verb: what the customer wants done. One of: {verbs}.
+- goal_object: the kind of thing the customer wants it done to, as one or two plain lowercase words, such as "invoice" or "appointment". Name the kind and never the particular one. Any product the customer bought is "item", whatever it is. Never put a name, a number or any other value here.
+- policies: the sentences in which the agent states a rule of the company, such as a time limit, a fee, a condition or something that is not allowed. Copy each sentence from the transcript word for word. Leave out questions, greetings and what the agent says about this one customer's case. Use an empty list if the agent states no rule.

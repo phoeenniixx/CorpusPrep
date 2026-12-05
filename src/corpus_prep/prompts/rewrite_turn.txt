@@ -1,0 +1,9 @@
+A support agent's message disagrees with what the company's system returned.
+
+The system returned:
+{facts}
+
+The agent's message:
+{text}
+
+Rewrite the message so that it states the values the system returned. Change as few words as you can and keep everything else as it is.

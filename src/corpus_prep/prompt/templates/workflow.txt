@@ -1,0 +1,7 @@
+Goal: {goal}
+
+Steps
+{steps}
+
+Rules
+{policies}

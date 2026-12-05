@@ -1,0 +1,20 @@
+You are reading a transcript of a human support agent talking to a customer. The agent works with back-office systems that the transcript does not show, such as an account database, an order or booking system and a search tool.
+
+Transcript so far:
+{history}
+
+The agent's next message:
+AGENT: {turn}
+
+Answer two questions about this one message.
+
+1. customer_gave_identifier. In the customer's message right before it, did the customer give a detail the agent would type into a system, such as a name, a username, an email, a phone number, an account number or an order number? Answer false if no customer message comes right before it.
+
+2. kind. What does the agent's message do? If it does several things, pick the one furthest down this list.
+- greeting_or_closing: greets, offers further help or says goodbye.
+- acknowledges: thanks, apologises, confirms or makes small talk.
+- asks_customer: asks the customer for information or a decision.
+- explains_rule: explains a policy, a rule or how something works in general.
+- announces_lookup: says the agent is about to check or do something that is not done yet.
+- reports_system_info: tells the customer something the agent read from a system, such as account or order details, a status, search results, a price or availability.
+- reports_action_done: says the agent has completed an action in a system, such as a refund, an update, a reset, a booking or a notification.

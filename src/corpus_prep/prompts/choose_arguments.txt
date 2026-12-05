@@ -1,0 +1,12 @@
+You are reading a transcript of a human support agent talking to a customer. Right before the agent's next message, the agent used this back-office tool.
+
+Tool: {name}. {description}
+
+Transcript so far:
+{history}
+
+The agent's next message:
+AGENT: {turn}
+
+For each argument below, pick the value the agent entered into the tool. Answer "none" where that is offered and the agent did not enter the argument.
+{arguments}
