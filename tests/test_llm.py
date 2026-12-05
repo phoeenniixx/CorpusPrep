@@ -89,8 +89,39 @@ def client(tmp_path, *servers, **changes):
         "timeout_s": 5,
         "retries": 0,
         "unload_every": 0,
+        "votes": 1,
+        "vote_temperature": 0.7,
+        "min_vote_share": 0.6,
     }
     return LLMClient(ModelsConfig(**{**cfg, **changes}), seed=42, cache_dir=str(tmp_path))
+
+
+@pytest.mark.parametrize(
+    "picks, need_majority, expected",
+    [
+        (["a", "b", "a"], True, {"tool": "a", "note": "A"}),
+        (["b", "a", "a"], True, {"tool": "a", "note": "A"}),
+        (["a", "b", "c"], True, None),  # no answer has 60% of the votes
+        (["b", "a", "c"], False, {"tool": "b", "note": "B"}),  # a tie goes to the first seed
+    ],
+)
+def test_choose_returns_the_most_picked_answer(tmp_path, servers, monkeypatch, picks, need_majority, expected):
+    llm = client(tmp_path, servers(), votes=3)
+    sent, answers = [], iter({"tool": p, "note": p.upper()} for p in picks)
+    monkeypatch.setattr(llm, "ask", lambda prompt, schema, **kw: sent.append(kw) or next(answers))
+    if expected is None:
+        with pytest.raises(LLMError, match="no majority"):
+            llm.choose("q", {}, ("tool",), need_majority=need_majority)
+    else:
+        assert llm.choose("q", {}, ("tool",), need_majority=need_majority) == expected
+    assert sent == [{"seed": seed, "temperature": 0.7} for seed in (42, 43, 44)]
+
+
+def test_one_vote_is_a_plain_question(tmp_path, servers):
+    server = servers()
+    llm = client(tmp_path, server)
+    assert llm.choose("q", {}, ("echo",)) == llm.ask("q", {}) == {"echo": "q"}
+    assert len(server.bodies) == 1 and server.bodies[0]["options"]["temperature"] == 0
 
 
 def test_repeat_question_is_served_from_cache(tmp_path, servers):

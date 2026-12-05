@@ -6,6 +6,18 @@ models:
     - http://127.0.0.1:11434
     - http://127.0.0.1:11435
   unload_every: 0                 # Kaggle has 30 GB of RAM, so the reloads are not worth their time
+  votes: 3                        # each closed question is asked 3 times
+
+placement:
+  label_sample: 3000              # train agent turns per corpus the labelling model labels
+
+corpora:
+  abcd:
+    split:
+      reconstruction: 250         # train conversations for catalog and prompt
+  taskmaster2:
+    split:
+      reconstruction: 250
 
 embeddings:
   endpoint: http://127.0.0.1:11434

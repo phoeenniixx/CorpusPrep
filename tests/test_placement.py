@@ -44,6 +44,9 @@ class StubLLM:
             return {"kind": "greeting_or_closing"}
         return {"kind": "asks_customer"}
 
+    def choose(self, prompt, schema, fields, **kwargs):
+        return self.ask(prompt, schema)
+
     def map(self, fn, items):
         return [fn(item) for item in items]
 

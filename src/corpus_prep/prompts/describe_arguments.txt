@@ -1,0 +1,9 @@
+A support agent uses a back-office tool. Describe what the agent types into each of its fields.
+
+Tool: {name}
+What it does: {description}
+
+Its fields, each with its kind of value and values agents typed in:
+{arguments}
+
+For each field, write one short phrase saying what the value is, such as "the customer's account email address". Describe the field, not the example values. No customer names and no values.

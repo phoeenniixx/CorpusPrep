@@ -143,13 +143,13 @@ class Pipeline:
             placed = load_cascade(name, cfg, llm, embedder, signals_dir).place(chosen)
             flagged = {cid: [i for i, d in turns.items() if d["call"]] for cid, turns in placed.items()}
             result[name] = build_catalog(
-                chosen, flagged, name, cfg.catalog, llm, embedder, cfg.injection.evidence_turns, cfg.seed
+                chosen, flagged, name, cfg.for_corpus("catalog", name), llm, embedder, cfg.injection.evidence_turns, cfg.seed
             )
             self._write_json(os.path.join("catalog", f"{name}.json"), result[name])
             manifest["corpora"][name]["catalog_sha256"] = file_sha256(
                 os.path.join(self.run_dir, "catalog", f"{name}.json")
             )
-            prompt = build_prompt(chosen, result[name], name, cfg.prompt, llm, embedder)
+            prompt = build_prompt(chosen, result[name], name, cfg.for_corpus("prompt", name), llm, embedder)
             self._write_json(os.path.join("prompt", f"{name}.json"), prompt)
             manifest["corpora"][name]["prompt_sha256"] = file_sha256(
                 os.path.join(self.run_dir, "prompt", f"{name}.json")

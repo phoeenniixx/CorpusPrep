@@ -61,6 +61,9 @@ class StubLLM:
             for name, spec in schema["properties"].items()
         }
 
+    def choose(self, prompt, schema, fields, **kwargs):
+        return self.ask(prompt, schema)
+
     def map(self, fn, items):
         return [fn(item) for item in items]
 

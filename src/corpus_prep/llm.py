@@ -9,6 +9,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 
 from corpus_prep.config import ModelsConfig
@@ -64,7 +65,35 @@ class LLMClient:
         self._db.execute("CREATE TABLE IF NOT EXISTS responses (key TEXT PRIMARY KEY, answer TEXT)")
         self._lock = threading.Lock()
 
-    def ask(self, prompt: str, schema: dict, *, system: str | None = None, seed=None) -> dict:
+    def choose(self, prompt: str, schema: dict, fields: tuple[str, ...], *, need_majority: bool = True) -> dict:
+        """Ask a question ``votes`` times and return the most picked answer.
+
+        Each of ``fields`` gets the value most of the answers gave it, and a
+        tie goes to the value seen first. The other fields come from the
+        first answer that has all those values, or from the first answer.
+        With ``need_majority``, the first of ``fields`` must reach
+        ``min_vote_share`` of the answers, or ``LLMError`` is raised.
+
+        The answers are sampled at ``vote_temperature`` with seeds counted
+        up from the client's seed. With ``votes`` at 1 this is ``ask``.
+        """
+        if self.cfg.votes <= 1:
+            return self.ask(prompt, schema)
+        answers = [
+            self.ask(prompt, schema, seed=self.seed + k, temperature=self.cfg.vote_temperature)
+            for k in range(self.cfg.votes)
+        ]
+        won = {}
+        for n, field in enumerate(fields):
+            # Counter keeps first-seen order, so most_common breaks a tie by the earliest seed
+            [(value, count)] = Counter(json.dumps(a[field], sort_keys=True) for a in answers).most_common(1)
+            if n == 0 and need_majority and count / len(answers) < self.cfg.min_vote_share:
+                raise LLMError(f"no majority for {field}, the top answer has {count} of {len(answers)} votes")
+            won[field] = json.loads(value)
+        match = next((a for a in answers if all(a[f] == v for f, v in won.items())), answers[0])
+        return {**match, **won}
+
+    def ask(self, prompt: str, schema: dict, *, system: str | None = None, seed=None, temperature=None) -> dict:
         """Return the model's answer to ``prompt`` as a dict that fits ``schema``.
 
         Raises ``PromptTooLong`` when the prompt cannot fit the context
@@ -81,7 +110,7 @@ class LLMClient:
             "think": self.cfg.think,
             "stream": False,
             "options": {
-                "temperature": self.cfg.temperature,
+                "temperature": self.cfg.temperature if temperature is None else temperature,
                 "seed": self.seed if seed is None else seed,
                 "num_ctx": self.cfg.num_ctx,
                 "num_predict": self.cfg.max_output_tokens,

@@ -1,0 +1,7 @@
+A human support agent said this sentence to a customer.
+
+Sentence: {quote}
+
+Answer in these fields.
+- kind: "company_rule" if the sentence states a rule of the company that holds for every customer, such as a time limit, a fee, a condition or something that is not allowed. "about_this_customer" if it says what the agent is doing, has done or sees for this one customer. "other" for anything else.
+- rule: for a company_rule, the rule as one sentence about customers in general. Start it with who it applies to, such as "Customers" or "Premium members". Do not use the words I, we, you or your. Keep every number and every condition of the sentence, and add nothing to it. Example: "you have 30 days to send it back" becomes "Customers have 30 days to send an item back." For the other kinds, an empty string.

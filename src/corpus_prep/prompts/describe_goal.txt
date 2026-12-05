@@ -1,0 +1,7 @@
+Customers contact a support line with this need: {goal}
+
+What some of these customers said:
+{openings}
+
+Answer in this field.
+- description: one sentence that starts with "The customer" and says what these customers want, in plain words. It must fit all of them. No names, no numbers and no product names.

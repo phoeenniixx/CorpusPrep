@@ -4,6 +4,7 @@ import os
 import re
 from collections import Counter, defaultdict
 
+from corpus_prep import registry
 from corpus_prep.config import PromptConfig
 from corpus_prep.embeddings import merge_similar
 from corpus_prep.llm import LLMError, load_prompt
@@ -38,7 +39,9 @@ def build_prompt(
     4. Policy sentences in about the same words are merged. One seen under
        several goals goes in the base prompt, otherwise in its goal's
        workflow.
-    5. The templates are filled in, and the model may reword the step lines.
+    5. The prompt steps named in ``cfg.steps`` run in order on the goals and
+       policies, see ``prompt/steps``.
+    6. The templates are filled in, and the model may reword the step lines.
 
     Parameters
     ----------
@@ -61,7 +64,7 @@ def build_prompt(
         transcript = "\n".join(f"{_SPEAKER.get(t.role, t.speaker.upper())}: {t.text}" for t in conv.turns)
         prompt = load_prompt("extract_goal_policies.txt").format(transcript=transcript, verbs=", ".join(verbs))
         try:
-            return llm.ask(prompt, schema)
+            return llm.choose(prompt, schema, ("goal_verb", "goal_object"))
         except LLMError:
             return None
 
@@ -152,6 +155,18 @@ def build_prompt(
             }
         )
 
+    state = {"goals": goals, "base_policies": base_policies, "dropped_policies": []}
+    ctx = {
+        "llm": llm,
+        "embedder": embedder,
+        "cfg": cfg,
+        "convs": by_id,
+        "steps_of": lambda ids: _steps([by_id[cid] for cid in ids], tool_at, asked_as, type_of, cfg),
+    }
+    for spec in cfg.steps:
+        registry.build("prompt_step", spec).apply(state, ctx)
+    goals, base_policies = state["goals"], state["base_policies"]
+
     # steps most goals open or close with move to the base prompt
     opening, closing = _shared(goals, cfg.shared_step_share), []
     for goal in goals:
@@ -169,8 +184,11 @@ def build_prompt(
             sometimes = ", ".join(f for f, usual in fields if not usual)
             if always:
                 out.append(f"Tell the customer the {always} it returns.")
-            if sometimes:
+            if sometimes and always:
                 out.append(f"Mention the {sometimes} only if the customer asks or needs it for the next step.")
+            elif sometimes:
+                # no field stands out, so none is held back
+                out.append(f"Tell the customer what it returns that answers their request, such as the {sometimes}.")
         return out
 
     def smooth(goal):
@@ -226,7 +244,10 @@ def build_prompt(
             closing="".join(
                 f"- {line}\n" for line in lines([{"do": do, "what": what, "required": True} for do, what in closing])
             ),
-            goals="\n".join(f"- {g['name']}: the customer wants to {g['verb']} {g['object']}" for g in goals)
+            goals="\n".join(
+                f"- {g['name']}: {g.get('description') or f'the customer wants to {g['verb']} {g['object']}'}"
+                for g in goals
+            )
             or "- None.",
             policies="\n".join(f"- {p['text']}" for p in policies) or "- None.",
         ),
@@ -245,6 +266,7 @@ def build_prompt(
         "goals": goals,
         "policy_conflicts": conflicts,
         "policies_cut_for_length": dropped_policies,
+        "policies_dropped_by_steps": state["dropped_policies"],
         "dropped_goals": [
             {"goal": f"{verb} {obj}", "support": len(ids)}
             for (verb, obj), ids in sorted(members.items())
@@ -259,7 +281,9 @@ def _steps(convs: list[Conversation], tool_at: dict, asked_as: dict, type_of: di
     - ``ask_for``: a customer turn gives a value of a type in ``ask_types``.
       It sits where the value is first given. Its name is the argument a
       tool took the value as (``asked_as``), or the type if no tool took it.
-      A type-named step is dropped when a named step of that type is kept.
+      A value of a type in ``vague_types`` that no tool took is no step,
+      since "ask for the date" does not say which date. A type-named step
+      is dropped when a named step of that type is kept.
     - ``call``: an agent turn the catalog tied to a tool (``tool_at``). It
       sits at the tool's last call in the conversation.
 
@@ -276,8 +300,9 @@ def _steps(convs: list[Conversation], tool_at: dict, asked_as: dict, type_of: di
             if turn.role == "user":
                 for e in turn.entities:
                     if e.type in cfg.ask_types:
-                        what = asked_as.get((conv.id, e.raw.lower()), e.type)
-                        first.setdefault(("ask_for", what), i)
+                        what = asked_as.get((conv.id, e.raw.lower()))
+                        if what or e.type not in cfg.vague_types:
+                            first.setdefault(("ask_for", what or e.type), i)
             if (conv.id, i) in tool_at:
                 first[("call", tool_at[(conv.id, i)])] = i  # overwrites, so the last call wins
         for step, i in first.items():

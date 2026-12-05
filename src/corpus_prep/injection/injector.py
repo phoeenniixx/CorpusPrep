@@ -128,7 +128,7 @@ def _choose(llm, conv: Conversation, i: int, tools: dict, history: str, cfg: Inj
         "properties": {"tool": {"type": "string", "enum": [*tools, "none"]}},
         "required": ["tool"],
     }
-    name = llm.ask(prompt, schema)["tool"]
+    name = llm.choose(prompt, schema, ("tool",))["tool"]
     if name == "none":
         return "no tool fits", None, {}
     tool = tools[name]
@@ -162,7 +162,8 @@ def _choose(llm, conv: Conversation, i: int, tools: dict, history: str, cfg: Inj
             arguments="\n".join(f"- {arg}: one of {', '.join(values)}" for arg, values in choices.items()),
         )
         properties = {arg: {"type": "string", "enum": values} for arg, values in choices.items()}
-        answer = llm.ask(prompt, {"type": "object", "properties": properties, "required": list(properties)})
+        schema = {"type": "object", "properties": properties, "required": list(properties)}
+        answer = llm.choose(prompt, schema, tuple(properties), need_majority=False)
         args.update({arg: answer[arg] for arg in choices if answer[arg] != "none"})
     # catalog argument order, and a value goes to the first argument of its type only
     used, ordered = set(), {}

@@ -144,7 +144,9 @@ uv run corpus-prep run --config config/bank.yaml
 
 **Annotated files or other formats.** Subclass `BaseDataset` in a new file under `src/corpus_prep/datasets/`. Write `_read_raw` and `_to_conversation`, set `roles` and a `short_name` tag, and move every annotation out of the turn text into `conv.reference`. `abcd.py` is a 50 line example.
 
-Cleaners, semantic types, placement sources, sanitizers and prompt runtimes are added the same way. Each is one class in one file with a `short_name` tag, and the config refers to it by that name.
+Cleaners, semantic types, placement sources, catalog steps, sanitizers and prompt runtimes are added the same way. Each is one class in one file with a `short_name` tag, and the config refers to it by that name.
+
+A corpus entry can also hold `placement`, `catalog` and `prompt` blocks with the keys that differ for that corpus, for example its own list of placement sources or catalog steps. ABCD and Taskmaster-2 have no such block and run on the global values.
 
 ## Running on Kaggle
 

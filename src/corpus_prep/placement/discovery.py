@@ -29,7 +29,7 @@ def discover(train: list[Conversation], corpus: str, cfg: Config, llm, embedder,
     Writes ``<corpus>.yaml`` and ``<corpus>.classifier.json`` to ``out_dir``
     and returns the content of the YAML file.
     """
-    pc = cfg.placement
+    pc = cfg.for_corpus("placement", corpus)
     train = sorted(train, key=lambda c: c.id)
     turns = [(conv, i) for conv in train for i, t in enumerate(conv.turns) if t.role == "agent"]
     sources = build_sources(pc, llm, cfg.seed, patterns=None)
@@ -126,5 +126,6 @@ def load_cascade(corpus: str, cfg: Config, llm, embedder, signals_dir: str):
     classifier = None
     if signals["classifier"]:
         classifier = PlacementClassifier.load(os.path.join(signals_dir, signals["classifier"]["file"]))
-    sources = build_sources(cfg.placement, llm, cfg.seed, signals["patterns"])
-    return PlacementCascade(signals, sources, classifier, embedder, llm, cfg.placement)
+    pc = cfg.for_corpus("placement", corpus)
+    sources = build_sources(pc, llm, cfg.seed, signals["patterns"])
+    return PlacementCascade(signals, sources, classifier, embedder, llm, pc)

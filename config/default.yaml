@@ -20,6 +20,9 @@ models:
   timeout_s: 300
   retries: 2                      # extra attempts after a failed request
   unload_every: 25               # unload the model every N requests to free server RAM, 0 never
+  votes: 1                        # times a closed question is asked, the most picked answer is used
+  vote_temperature: 0.7           # sampling temperature of those answers, unused with 1 vote
+  min_vote_share: 0.6             # share of the answers the top one needs to count
 
 embeddings:
   model: nomic-embed-text
@@ -109,9 +112,14 @@ catalog:
   max_tools: 30
   resamples: 20                   # resamples of the conversations for the stability check, 0 skips it
   min_stability: 0.5              # share of resamples in which a tool must reach the support threshold
-  pick_back_examples: 6           # turns per tool the generator must pick the tool back for, 0 skips the test
-  min_pick_back: 0.5              # share of those picks that must name the tool, or one other tool to merge into
-  pick_back_keep_share: 0.1       # a tool in this share of the conversations is kept even if it is not picked back
+  steps:                          # run in this order on the named tools
+    - pick_back:
+        examples: 6               # turns per tool the generator must pick the tool back for
+        min_share: 0.5            # share of those picks that must name the tool, or one other tool to merge into
+        keep_share: 0.1           # a tool in this share of the conversations is kept even if it is not picked back
+    - argument_descriptions:
+        examples: 3               # values of an argument shown to the generator
+        max_words: 20             # a longer description is not used
 
 prompt:
   # what a customer can want done, the generator picks one per conversation
@@ -120,6 +128,8 @@ prompt:
   min_goal_support: 3             # reconstruction conversations a goal must have
   # a customer's first value of one of these types is an "ask for" step
   ask_types: [person_name, id, email, phone, address, date, time, money]
+  # a value of one of these is a step only if a tool took it, and is named after that argument
+  vague_types: [id, date, time, money]
   min_step_share: 0.3             # share of a goal's conversations a step must appear in
   required_share: 0.6             # at this share a step is required
   branch_overlap: 0.1             # two ask steps that share at most this many conversations are a step and its fallback
@@ -131,6 +141,14 @@ prompt:
   policy_majority: 0.6            # share the most common number needs when a policy is stated with several
   shared_step_share: 0.6          # share of goals that open or close with a step for it to go in the base prompt
   max_chars: 4000                 # longest base prompt and workflow, least supported policies are cut first
+  steps:                          # run in this order on the goals and policies
+    - merge_goals:
+        similarity: 0.6           # embedding cosine two goal names need, next to having the same steps
+    - policy_rules:
+        min_similarity: 0.7       # embedding cosine between an agent's sentence and the rule written from it
+    - goal_descriptions:
+        examples: 3               # conversations of a goal whose customer turns the generator sees
+        max_words: 25
 
 injection:
   context_turns: 8               # earlier turns shown with a flagged turn
@@ -166,6 +184,8 @@ export:
   chars_per_token: 3.0            # for the estimate only, set low so it overcounts
   summary_examples: 3             # examples written out in summary.txt
 
+# A corpus entry may also hold placement, catalog and prompt blocks with the
+# keys that differ for that corpus. The two below use the values above.
 corpora:
   abcd:
     dataset: abcd

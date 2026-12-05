@@ -69,7 +69,8 @@ class JsonTools(PromptRuntime):
         def schema(name, description, arguments):
             properties = {}
             for arg, spec in arguments.items():
-                properties[arg] = {"type": "string", "description": f"a {spec['type'].replace('_', ' ')}"}
+                fallback = f"{arg.replace('_', ' ')}, a value of type {spec['type'].replace('_', ' ')}"
+                properties[arg] = {"type": "string", "description": spec.get("description") or fallback}
                 if spec.get("values"):
                     properties[arg]["enum"] = spec["values"]
             parameters = {

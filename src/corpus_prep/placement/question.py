@@ -54,4 +54,4 @@ def message_kind(llm: LLMClient, conv: Conversation, i: int, context_turns: int)
     prompt = load_prompt("placement_question.txt").format(
         history=render_history(conv, i, context_turns), turn=conv.turns[i].text
     )
-    return llm.ask(prompt, SCHEMA)["kind"]
+    return llm.choose(prompt, SCHEMA, ("kind",))["kind"]

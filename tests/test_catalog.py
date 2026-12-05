@@ -10,10 +10,8 @@ from corpus_prep.llm import LLMError
 from corpus_prep.schema import Conversation, Turn
 
 TYPES = entities.default_types()
-# the stability check and the pick-back test are off here and switched on by the tests that cover them
-CFG = load_config(
-    overrides=["catalog.merge_similarity=0.7", "catalog.resamples=0", "catalog.pick_back_examples=0"]
-).catalog
+# the stability check and the catalog steps are off here and switched on by the tests that cover them
+CFG = load_config(overrides=["catalog.merge_similarity=0.7", "catalog.resamples=0", "catalog.steps=[]"]).catalog
 
 
 def conv(conv_id, *turns):
@@ -53,11 +51,14 @@ class StubLLM:
     ):
         self.name, self.fail_naming, self.objects = name, fail_naming, objects or {}
         self.pick_back = None  # agent message -> the tool picked for it, for the pick-back test
+        self.argument_text = "the order number"  # its description of every argument
         self.id_label = id_label or (lambda value: "Order ID")
         self.details, self.facts = list(details), list(facts)
         self.schemas = []
 
     def ask(self, prompt, schema, **kwargs):
+        if "Describe what the agent types" in prompt:
+            return {arg: self.argument_text for arg in schema["properties"]}
         if prompt.startswith("A support agent uses"):
             if self.fail_naming:
                 raise LLMError("down")
@@ -88,6 +89,9 @@ class StubLLM:
         if "outputs" in offered:
             answer["outputs"] = [{"value": v, "label": "ship date"} for v in offered["outputs"]]
         return answer
+
+    def choose(self, prompt, schema, fields, **kwargs):
+        return self.ask(prompt, schema)
 
     def map(self, fn, items):
         return [fn(item) for item in items]
@@ -196,17 +200,38 @@ def test_argument_in_under_the_required_share_of_examples_is_optional():
 
 
 def test_two_labels_never_seen_together_are_one_argument():
-    """Half the calls say "order id" and half say "id" for the one id they take."""
+    """Half the calls say "order id" and half say "customer order id" for the one id they take."""
     convs = [order_conv(k) for k in range(4)]
-    llm = StubLLM(id_label=lambda v: "order id" if v in ("ab10005", "ab10015") else "id")
+    llm = StubLLM(id_label=lambda v: "order id" if v in ("ab10005", "ab10015") else "customer order id")
     [tool] = build(convs, llm)["tools"]
-    assert tool["arguments"] == {"id": {"type": "id", "required": True}}
+    assert tool["arguments"] == {"customer_order_id": {"type": "id", "required": True}}
 
     # with both labels in one call they are two arguments
     two = [conv(f"c{k}", ("C", f"order ab{k}0005 and pin xy{k}0007"), ("A", "I pulled up your order")) for k in range(3)]
-    llm = StubLLM(id_label=lambda v: "order id" if v.startswith("ab") else "id")
+    llm = StubLLM(id_label=lambda v: "order id" if v.startswith("ab") else "customer order id")
     [tool] = build(two, llm)["tools"]
-    assert sorted(tool["arguments"]) == ["id", "order_id"]
+    assert sorted(tool["arguments"]) == ["customer_order_id", "order_id"]
+
+
+def test_label_that_only_names_the_type_takes_a_specific_one():
+    """The model labels some ids just "id". The corpus knows "order id" (5 times) and "pin" (3 times)."""
+    two = [conv(f"c{k}", ("C", f"order ab{k}0005 and pin xy{k}0007"), ("A", "I pulled up your order")) for k in range(3)]
+    one = [order_conv(k) for k in range(3, 6)]
+
+    def label(v):
+        if v in ("ab10045", "xy20007"):  # a lone order id, and a pin next to an order id
+            return "id"
+        return "order id" if v.startswith("ab") else "pin"
+
+    [tool] = build(two + one, StubLLM(id_label=label))["tools"]
+    assert sorted(tool["arguments"]) == ["order_id", "pin"]
+    inputs = {e["conv"]: e["inputs"] for e in tool["examples"]}
+    assert inputs["c4"] == {"order_id": "ab10045"}
+    assert inputs["c2"] == {"order_id": "ab20005", "pin": "xy20007"}
+
+    # with no specific label in the corpus the bare one stays
+    [tool] = build([order_conv(k) for k in range(3)], StubLLM(id_label=lambda v: "id"))["tools"]
+    assert list(tool["arguments"]) == ["id"]
 
 
 def test_inputs_are_offered_only_from_values_said_before_the_turn():
@@ -297,13 +322,44 @@ def test_tool_the_model_cannot_pick_back_joins_another_or_goes(seen_as, keep_sha
     convs = [order_conv(k) for k in range(3)] + [cancel_conv(k) for k in range(2)]
     llm = StubLLM(fail_naming=True)
     llm.pick_back = lambda message: seen_as if "cancelled" in message else "look_up_order"
-    cfg = CFG.model_copy(update={"pick_back_examples": 2, "pick_back_keep_share": keep_share})
+    cfg = CFG.model_copy(update={"steps": [{"pick_back": {"examples": 2, "keep_share": keep_share}}]})
     catalog = build(convs, llm, cfg=cfg)
     assert [t.get("picked_back", True) for t in catalog["tools"]] == [True] + [seen_as != "none"] * (len(tools) - 1)
     assert [t["name"] for t in catalog["tools"]] == tools
     assert len(catalog["tools"][0]["support"]) == (5 if merges else 3)
     assert [m["by"] for m in catalog["merges"]] == ["pick_back"] * merges
     assert [d["reason"] for d in catalog["dropped"]] == dropped
+
+
+@pytest.mark.parametrize(
+    "written, exported",
+    [
+        ("  the order   number ", "the order number"),
+        # too long, so the export describes the argument by its type
+        ("word " * 30, "order id, a value of type id"),
+        # the model gave back a customer's value
+        ("AB10005", "order id, a value of type id"),
+    ],
+)
+def test_argument_description_reaches_the_exported_schema(written, exported):
+    from corpus_prep.runtimes.json_tools import JsonTools
+
+    llm = StubLLM()
+    llm.argument_text = written
+    cfg = CFG.model_copy(update={"steps": ["argument_descriptions"]})
+    catalog = build([order_conv(k) for k in range(3)], llm, cfg=cfg)
+    [tool] = JsonTools().tools({"goals": []}, catalog)
+    assert tool["function"]["parameters"]["properties"]["order_id"]["description"] == exported
+
+
+def test_corpus_block_overrides_a_stage_setting_for_that_corpus_only():
+    cfg = load_config(overrides=["corpora.abcd.catalog.steps=[]", "corpora.abcd.prompt.min_goal_support=7"])
+    assert cfg.for_corpus("catalog", "abcd").steps == []
+    assert cfg.for_corpus("catalog", "taskmaster2").steps == cfg.catalog.steps != []
+    assert cfg.for_corpus("prompt", "abcd").min_goal_support == 7
+    assert cfg.for_corpus("prompt", "abcd").goal_verbs == cfg.prompt.goal_verbs
+    with pytest.raises(ValueError):
+        load_config(overrides=["corpora.abcd.catalog.no_such_key=1"])
 
 
 def test_cap_keeps_the_best_supported_tools():

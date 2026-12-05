@@ -46,6 +46,9 @@ class RandomModel:
             return rng.random() < 0.5
         return rng.choice(WORDS)
 
+    def choose(self, prompt, schema, fields, **kwargs):
+        return self.ask(prompt, schema)
+
     def map(self, fn, items):
         return [fn(item) for item in items]
 
@@ -114,7 +117,7 @@ def config(tmp_path):
     # few operations, so random descriptions still pile up into tools
     cfg["catalog"]["operations"] = ["look_up", "send"]
     # a model that answers at random picks no tool back, so that test would empty the catalog
-    cfg["catalog"]["pick_back_examples"] = 0
+    cfg["catalog"]["steps"] = []
     cfg["prompt"].update(goal_verbs=["get", "return"], min_goal_support=2)
     cfg["export"]["tokenizer"] = None  # the real one is downloaded, so tests count by length
     return Config.model_validate(cfg)

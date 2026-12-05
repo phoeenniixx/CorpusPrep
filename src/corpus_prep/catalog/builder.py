@@ -4,6 +4,7 @@ import random
 import re
 from collections import Counter, defaultdict
 
+from corpus_prep import registry
 from corpus_prep.config import CatalogConfig
 from corpus_prep.embeddings import merge_similar
 from corpus_prep.evidence import stated
@@ -27,7 +28,8 @@ def build_catalog(
     """Build the tool catalog of one corpus.
 
     1. The model describes each flagged agent turn, see ``describe``.
-    2. Field labels of one type are merged by similarity over the corpus.
+    2. A label that only names its type is replaced, see ``_specify``.
+       Field labels of one type are merged by similarity over the corpus.
        Object words for the same kind of record are merged, see
        ``merge_objects``.
     3. Descriptions with the same operation and object form one tool. A
@@ -39,11 +41,8 @@ def build_catalog(
     5. Stability. A tool must reach the support threshold in
        ``min_stability`` of ``resamples`` bootstrap samples.
     6. The model names each tool. Tools with the same name are merged.
-    7. Pick-back. The model sees ``pick_back_examples`` turns of each tool
-       and picks a tool from the catalog. A tool mostly taken for another
-       one joins it. One that is placed nowhere is dropped, unless it is
-       in ``pick_back_keep_share`` of the conversations. Then it stays
-       with ``picked_back`` set to false.
+    7. The catalog steps named in ``cfg.steps`` run in order on the tool
+       list, see ``catalog/steps``.
 
     Parameters
     ----------
@@ -77,6 +76,7 @@ def build_catalog(
     described = [d for answers in llm.map(describe_all, todo) for d in answers]
     failed = described.count(None)
     described = [d for d in described if d is not None]
+    _specify(described)
 
     labels = defaultdict(Counter)
     for d in described:
@@ -177,54 +177,9 @@ def build_catalog(
         by_name[tool["name"]].append(tool)
     tools = [group[0] if len(group) == 1 else join(group[0], group[1:], "name") for group in by_name.values()]
 
-    if cfg.pick_back_examples and len(tools) > 1:
-        listing = "\n".join(f"- {t['name']}({', '.join(t['arguments'])}): {t['description']}" for t in tools)
-        schema = {
-            "type": "object",
-            "properties": {"tool": {"type": "string", "enum": [*[t["name"] for t in tools], "none"]}},
-            "required": ["tool"],
-        }
-
-        def pick_back(tool):
-            picks = Counter()
-            for e in tool["examples"][: cfg.pick_back_examples]:
-                conv = by_id[e["conv"]]
-                history = "\n".join(
-                    f"{_SPEAKER.get(t.role, t.speaker.upper())}: {t.text}"
-                    for t in conv.turns[max(0, e["turn"] - cfg.context_turns) : e["turn"]]
-                ) or "(the conversation starts here)"
-                prompt = load_prompt("choose_tool.txt").format(
-                    history=history, turn=conv.turns[e["turn"]].text, tools=listing
-                )
-                try:
-                    picks[llm.ask(prompt, schema)["tool"]] += 1
-                except LLMError:
-                    picks[tool["name"]] += 1  # a failed request counts for the tool
-            [(name, n)] = picks.most_common(1)
-            return name if n / sum(picks.values()) >= cfg.min_pick_back else "none"
-
-        picked = dict(zip([t["name"] for t in tools], llm.map(pick_back, tools), strict=True))
-        own = {t["name"] for t in tools if picked[t["name"]] == t["name"]}
-        kept = []
-        for tool in tools:
-            if tool["name"] in own:
-                kept.append(tool)
-            elif picked[tool["name"]] in own:
-                continue  # joins the tool it was taken for
-            elif len(tool["support"]) >= cfg.pick_back_keep_share * len(convs):
-                tool["picked_back"] = False
-                kept.append(tool)
-            else:
-                reason = "not picked back"
-                dropped.append(
-                    {"operation": tool["operation"], "object": tool["object"], "support": len(tool["support"]), "reason": reason}
-                )
-        tools = [
-            join(tool, [t for t in tools if t is not tool and picked[t["name"]] == tool["name"]], "pick_back")
-            if any(t is not tool and picked[t["name"]] == tool["name"] for t in tools)
-            else tool
-            for tool in kept
-        ]
+    ctx = {"llm": llm, "cfg": cfg, "convs": by_id, "join": join, "dropped": dropped}
+    for spec in cfg.steps:
+        tools = registry.build("catalog_step", spec).apply(tools, ctx)
     for tool in tools:
         del tool["_described"]
 
@@ -339,6 +294,34 @@ def describe(llm, conv: Conversation, i: int, cfg: CatalogConfig, since: int = 0
         "inputs": typed(answer.get("inputs", []), known) + quoted(answer.get("details", []), earlier),
         "outputs": typed(answer.get("outputs", []), new) + quoted(answer["facts"], [conv.turns[i]]),
     }
+
+
+def _specify(described: list[dict]) -> None:
+    """Replace labels that only name the type, such as "date" for a date. In place.
+
+    Such a label takes the most frequent specific label of its type in the
+    corpus that the call does not have yet, so the second date of a call
+    that has a "departure date" becomes the "return date". Inputs and
+    outputs are counted apart. With no specific label left it stays.
+    """
+
+    def bare(type_, label):
+        return set(label.split()) <= set(type_.split("_"))
+
+    for key in ("inputs", "outputs"):
+        counts = defaultdict(Counter)
+        for d in described:
+            for type_, label, _ in d[key]:
+                if not bare(type_, label):
+                    counts[type_][label] += 1
+        ranked = {t: [label for label, _ in sorted(c.items(), key=lambda kv: (-kv[1], kv[0]))] for t, c in counts.items()}
+        for d in described:
+            have = {(type_, label) for type_, label, _ in d[key]}
+            for n, (type_, label, value) in enumerate(d[key]):
+                new = bare(type_, label) and next((s for s in ranked.get(type_, []) if (type_, s) not in have), None)
+                if new:
+                    have.add((type_, new))
+                    d[key][n] = (type_, new, value)
 
 
 def merge_objects(described: list[dict], cfg: CatalogConfig, embedder) -> tuple[dict, list]:

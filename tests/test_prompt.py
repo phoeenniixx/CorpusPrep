@@ -11,8 +11,15 @@ from corpus_prep.prompt.reconstruct import build_prompt
 from corpus_prep.schema import Conversation, Turn
 
 TYPES = entities.default_types()
+# the prompt steps are off here and switched on by the tests that cover them
 CFG = load_config(
-    overrides=["prompt.min_goal_support=2", "prompt.goal_similarity=0.7", "prompt.min_policy_support=2"]
+    overrides=[
+        "prompt.min_goal_support=2",
+        "prompt.goal_similarity=0.7",
+        "prompt.min_policy_support=2",
+        "prompt.steps=[]",
+        "prompt.vague_types=[]",
+    ]
 ).prompt
 LIMIT = "Returns are only possible within 30 days of purchase."
 LIMIT_90 = "Returns are only possible within 90 days of purchase."
@@ -46,10 +53,18 @@ class StubLLM:
     that stands in no transcript.
     """
 
-    def __init__(self, goal=None, turn="1", reword=None):
+    def __init__(self, goal=None, turn="1", reword=None, rule=None, description=""):
         self.goal, self.turn, self.reword = goal, turn, reword
+        # ``rule`` is the answer about a policy sentence, None for a failed request
+        self.rule, self.description = rule, description
 
     def ask(self, prompt, schema, **kwargs):
+        if "kind" in schema["properties"]:
+            if self.rule is None:
+                raise LLMError("down")
+            return dict(zip(("kind", "rule"), self.rule, strict=True))
+        if "description" in schema["properties"]:
+            return {"description": self.description}
         if "steps" in schema["properties"]:
             # asked to reword a workflow's steps. ``reword`` maps the numbered lines to new ones.
             if self.reword is None:
@@ -63,6 +78,9 @@ class StubLLM:
             return {"goal_verb": "get", "goal_object": "refund", "policies": policies}
         obj = "customer item" if "please" in text else "Item"
         return {"goal_verb": "return", "goal_object": obj, "policies": policies}
+
+    def choose(self, prompt, schema, fields, **kwargs):
+        return self.ask(prompt, schema)
 
     def map(self, fn, items):
         return [fn(item) for item in items]
@@ -284,6 +302,98 @@ def test_goals_merge_by_object_and_rare_ones_are_dropped():
     assert [(g["name"], len(g["support"])) for g in prompt["goals"]] == [("return_item", 3)]
     assert prompt["dropped_goals"] == [{"goal": "get refund", "support": 1}]
     assert "return_item" in prompt["base_prompt"] and "get_refund" not in prompt["base_prompt"]
+
+
+@pytest.mark.parametrize(
+    "taken_as, steps",
+    [
+        ({}, ["email"]),  # no tool took the order id, and "id" alone says too little
+        ({"order_id": "ab10005"}, ["order_id", "email"]),
+    ],
+)
+def test_value_of_a_vague_type_is_a_step_only_under_an_argument_name(taken_as, steps):
+    convs = [return_conv(k) for k in range(2)]
+    examples = [{"conv": c.id, "turn": 4, "inputs": {a: v.replace("0005", f"00{k}5") for a, v in taken_as.items()}} for k, c in enumerate(convs)]
+    prompt = build(convs, [("look_up_order", examples)], arguments={"look_up_order": {"order_id": "id"}}, vague_types=["id"])
+    asked = [s["what"] for s in goal(prompt, "return_item")["steps"] if s["do"] == "ask_for"]
+    assert asked == steps
+
+
+def test_goals_that_call_the_same_tools_and_have_alike_names_merge():
+    """All three goals call look_up_order. Only the two return goals have alike names."""
+
+    def refund(k):
+        return conv(f"f{k}", ("C", "I want a refund"), ("C", f"my order is ab{2000 + k}5"), ("A", "I pulled it up"))
+
+    # the "please" customers give no email, so the two return goals differ in their ask steps
+    returns = [return_conv(k) for k in range(3)]
+    polite = [conv(f"p{k}", ("C", "return this please"), ("C", f"order ab{3000 + k}5"), ("A", "done")) for k in range(2)]
+    refunds = [refund(k) for k in range(2)]
+    calls = [{"conv": c.id, "turn": 4} for c in returns] + [{"conv": c.id, "turn": 2} for c in polite + refunds]
+    tools = [("look_up_order", calls)]
+    assert len(build(returns + polite + refunds, tools, goal_similarity=0.9)["goals"]) == 3
+
+    prompt = build(returns + polite + refunds, tools, goal_similarity=0.9, steps=["merge_goals"])
+    assert [g["name"] for g in prompt["goals"]] == ["return_item", "get_refund"]
+    assert [len(g["support"]) for g in prompt["goals"]] == [5, 2]
+    assert prompt["goals"][0]["merged"] == ["return_customer_item"]
+    assert "return_customer_item" not in prompt["base_prompt"]
+
+
+def test_goals_that_call_different_tools_or_none_stay_apart():
+    returns = [return_conv(k) for k in range(2)]
+    polite = [conv(f"p{k}", ("C", "return this please"), ("C", f"order ab{3000 + k}5"), ("A", "done")) for k in range(2)]
+    tools = [
+        ("look_up_order", [{"conv": c.id, "turn": 4} for c in returns]),
+        ("send_label", [{"conv": c.id, "turn": 2} for c in polite]),
+    ]
+    for catalog in (tools, []):
+        prompt = build(returns + polite, catalog, goal_similarity=0.9, steps=["merge_goals"])
+        assert sorted(g["name"] for g in prompt["goals"]) == ["return_customer_item", "return_item"]
+
+
+@pytest.mark.parametrize(
+    "answer, text, reason",
+    [
+        (("company_rule", f" For customers  {LIMIT.lower()}"), f"For customers {LIMIT.lower()}", None),
+        (("about_this_customer", ""), None, "not a company rule"),
+        (("company_rule", f"For you {LIMIT.lower()}"), None, "the rule speaks as the agent"),
+        (("company_rule", f"For customers {LIMIT_90.lower()}"), None, "the rule changed a number"),
+        (("company_rule", "Cards are charged after 30 nights."), None, "the rule strayed from the quote"),
+        (None, LIMIT, None),  # the request failed, so the quote stays
+    ],
+)
+def test_policy_becomes_an_instruction_or_is_dropped(answer, text, reason):
+    convs = [return_conv(k, extra=[("A", LIMIT)]) for k in range(2)]
+    prompt = build(convs, llm=StubLLM(rule=answer), steps=["policy_rules"])
+    policies = goal(prompt, "return_item")["policies"]
+    assert [p["text"] for p in policies] == ([text] if text else [])
+    assert [d["reason"] for d in prompt["policies_dropped_by_steps"]] == ([reason] if reason else [])
+    if text and answer:
+        assert policies[0]["quote"] == LIMIT and text in goal(prompt, "return_item")["workflow"]
+    if not text:
+        assert "30 days" not in goal(prompt, "return_item")["workflow"]
+
+
+@pytest.mark.parametrize(
+    "written, line",
+    [
+        ("The customer  wants to send a product back.", "- return_item: The customer wants to send a product back."),
+        ("They want to send 2 products back.", "- return_item: the customer wants to return item"),
+    ],
+)
+def test_goal_description_is_used_only_in_the_asked_form(written, line):
+    prompt = build([return_conv(k) for k in range(2)], llm=StubLLM(description=written), steps=["goal_descriptions"])
+    assert line in prompt["base_prompt"].splitlines()
+
+
+def test_tool_with_no_usual_result_field_holds_none_back():
+    """Agents state the price after 4 in 10 calls, which is under ``tell_share``."""
+    convs = [return_conv(k) for k in range(2)]
+    tools = [("look_up_order", [{"conv": c.id, "turn": 4} for c in convs])]
+    workflow = goal(build(convs, tools, results={"look_up_order": {"price": 0.4}}), "return_item")["workflow"]
+    assert "Tell the customer what it returns that answers their request, such as the price." in workflow
+    assert "only if the customer asks" not in workflow
 
 
 def test_workflow_loads_on_the_agent_turn_after_the_goal_is_clear():

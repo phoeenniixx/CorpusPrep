@@ -18,7 +18,10 @@ def load_workflows(convs: list[Conversation], prompt: dict, llm) -> list[dict]:
     the reason.
     """
     workflows = {goal["name"]: goal["workflow"] for goal in prompt["goals"]}
-    listing = "\n".join(f"- {g['name']}: the customer wants to {g['verb']} {g['object']}" for g in prompt["goals"])
+    listing = "\n".join(
+        f"- {g['name']}: {g.get('description') or f'the customer wants to {g['verb']} {g['object']}'}"
+        for g in prompt["goals"]
+    )
 
     def detect(conv):
         conv.context.metadata["goal"] = "unknown"
@@ -39,7 +42,8 @@ def load_workflows(convs: list[Conversation], prompt: dict, llm) -> list[dict]:
             "required": ["goal", "turn"],
         }
         try:
-            answer = llm.ask(load_prompt("detect_goal.txt").format(transcript=transcript, goals=listing), schema)
+            prompt = load_prompt("detect_goal.txt").format(transcript=transcript, goals=listing)
+            answer = llm.choose(prompt, schema, ("goal", "turn"))
         except LLMError as exc:
             return f"model request failed: {exc}"
         if answer["goal"] == "none":

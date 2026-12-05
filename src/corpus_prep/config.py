@@ -51,6 +51,11 @@ class CorpusConfig(_Section):
     cleaners: list[str | dict[str, dict]]
     max_failed_share: float
     split: SplitConfig
+    #: keys of the ``placement``, ``catalog`` and ``prompt`` sections that
+    #: differ for this corpus. See ``Config.for_corpus``.
+    placement: dict = {}
+    catalog: dict = {}
+    prompt: dict = {}
 
 
 class ModelsConfig(_Section):
@@ -67,6 +72,12 @@ class ModelsConfig(_Section):
     #: unload the model after this many requests to an endpoint, which frees
     #: the RAM its server builds up. 0 never unloads.
     unload_every: int
+    #: how often a closed question is asked. Over 1, the answers are sampled
+    #: at ``vote_temperature`` and the most picked one is used. It counts
+    #: only if it has ``min_vote_share`` of the answers.
+    votes: int
+    vote_temperature: float
+    min_vote_share: float
 
 
 class EmbeddingsConfig(_Section):
@@ -177,12 +188,9 @@ class CatalogConfig(_Section):
     #: 0 skips the check.
     resamples: int
     min_stability: float
-    #: turns per tool that the generator must pick the tool back for, and
-    #: the share of them it must get right. 0 turns skips the test. A tool
-    #: in ``pick_back_keep_share`` of the conversations is not dropped by it.
-    pick_back_examples: int
-    min_pick_back: float
-    pick_back_keep_share: float
+    #: catalog step short names, run in order on the named tools.
+    #: ``{name: {param: value}}`` passes arguments.
+    steps: list[str | dict[str, dict]]
 
 
 class InjectionConfig(_Section):
@@ -205,6 +213,10 @@ class PromptConfig(_Section):
     min_goal_support: int
     #: semantic types whose first mention by the customer counts as a step
     ask_types: list[str]
+    #: types whose name does not say what the value is. A value of one of
+    #: these is a step only when a tool took it as an argument, and the step
+    #: is then named after that argument.
+    vague_types: list[str]
     #: share of a goal's conversations that must have a step for it to be kept
     min_step_share: float
     #: at this share a step is required, under it the step is optional
@@ -235,6 +247,9 @@ class PromptConfig(_Section):
     #: longest base prompt and longest workflow, in characters. The least
     #: supported policies are cut first.
     max_chars: int
+    #: prompt step short names, run in order on the goals and policies
+    #: before the text is written. ``{name: {param: value}}`` passes arguments.
+    steps: list[str | dict[str, dict]]
 
 
 class ExportConfig(_Section):
@@ -275,7 +290,24 @@ class Config(_Section):
         unknown = [name for name in self.use_corpora if name not in self.corpora]
         if unknown:
             raise ValueError(f"use_corpora names {unknown}, but corpora has {sorted(self.corpora)}")
+        for name in self.corpora:
+            for section in ("placement", "catalog", "prompt"):
+                self.for_corpus(section, name)  # a bad key fails at load
         return self
+
+    def for_corpus(self, section: str, corpus: str):
+        """Return ``placement``, ``catalog`` or ``prompt`` as it applies to one corpus.
+
+        The corpus entry's block of that name is merged over the global
+        section, the same way a ``--config`` file is merged over the defaults.
+        A corpus with no entry gets the global section.
+        """
+        base = getattr(self, section)
+        if corpus not in self.corpora:
+            return base
+        data = base.model_dump()
+        _merge(data, getattr(self.corpora[corpus], section))
+        return type(base).model_validate(data)
 
     def hash(self) -> str:
         """Return a SHA-256 of the whole config, the same for equal configs."""
