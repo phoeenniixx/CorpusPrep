@@ -20,10 +20,11 @@ def inject(
     A call is built in steps, and in each one the model only picks from a
     closed list.
 
-    1. The tool, from the catalog or "none". A tool is on offer only if the
-       agent's next turns state a value for one of its result fields, or it
-       returns just ``success``. After a failure phrase every tool is on
-       offer.
+    1. The tool, from the catalog or "none". A tool with a result field
+       that agents state after ``offer_fill`` of its calls is on offer only
+       if the agent's next turns state a value for one of its fields. Any
+       other tool is always on offer, and so is every tool after a failure
+       phrase.
     2. Each argument, from the values of its type said earlier. An ``enum``
        argument takes a catalog value that was said. One value fills one
        argument.
@@ -73,7 +74,7 @@ def _inject_turn(llm, conv: Conversation, i: int, until: int, tools: dict, cfg: 
         tools = {
             name: tool
             for name, tool in tools.items()
-            if len(tool["result"]) == 1
+            if all(spec.get("filled", 1.0) < cfg.offer_fill for field, spec in tool["result"].items() if field != "success")
             or any(
                 stated(conv, i, until, spec, cfg.evidence_turns)
                 for field, spec in tool["result"].items()

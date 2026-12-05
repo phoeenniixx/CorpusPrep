@@ -163,7 +163,8 @@ def test_result_field_the_agent_rarely_states_is_dropped(stated, kept):
         return conv(f"c{k}", ("C", f"my order is ab{1000 + k}5"), ("A", said))
 
     facts = [{"label": "order status", "value": "shipped"}]
-    [tool] = build([status_conv(k) for k in range(10)], StubLLM(facts=facts))["tools"]
+    cfg = CFG.model_copy(update={"min_result_fill": 0.3})
+    [tool] = build([status_conv(k) for k in range(10)], StubLLM(facts=facts), cfg=cfg)["tools"]
     assert ("order_status" in tool["result"]) is kept
     assert tool["unfilled_fields"] == ([] if kept else ["order_status"])
 

@@ -165,7 +165,8 @@ def test_calls_hold_the_guarantees_whatever_the_model_says(config, monkeypatch, 
                 assert all(spec["required"] is False or a in call.args for a, spec in tool["arguments"].items())
                 for value in call.args.values():
                     assert value.lower() in said, f"{value!r} was not said before turn {i} of {conv.id}"
-                assert set(call.result) == set(tool["result"])
+                # a field the agent does not state is left out
+                assert {"success"} <= set(call.result) <= set(tool["result"])
                 for name, value in call.result.items():
                     if isinstance(value, str) and name not in call.args:
                         assert value.lower() in after, f"{value!r} is not in what the agent said next"

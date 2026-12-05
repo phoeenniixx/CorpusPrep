@@ -1,5 +1,7 @@
 """Tool call injection and results, with a stub model."""
 
+import pytest
+
 from corpus_prep import entities
 from corpus_prep.config import load_config
 from corpus_prep.injection.injector import inject
@@ -200,6 +202,18 @@ def test_tool_is_offered_only_where_the_agent_states_its_result():
     assert llm.asked[0][1]["properties"]["tool"]["enum"] == ["send_email", "none"]
     assert c.turns[1].tool_calls == [] and [d["turn"] for d in drops] == [1]
     assert c.turns[3].tool_calls[0].result == {"success": True, "ship_date": "March 3rd"}
+
+
+@pytest.mark.parametrize("filled, called", [(0.9, False), (0.2, True)])
+def test_tool_whose_result_is_rarely_stated_needs_no_stated_value(filled, called):
+    """Agents state the ship date after ``filled`` of the lookups. This turn states none."""
+    look_up = {**CATALOG["tools"][0], "result": {"success": {"type": "bool"}, "ship_date": {"type": "date", "filled": filled}}}
+    c = conv(("C", "my order is ab10005"), ("A", "Thanks, I have it here"))
+    c, drops, _ = run(c, [1], catalog={"tools": [look_up]})
+    assert [call.name for call in c.turns[1].tool_calls] == ["look_up_order"] * called
+    assert [d["reason"] for d in drops] == ["no tool fits what the agent says next"] * (not called)
+    if called:
+        assert c.turns[1].tool_calls[0].result == {"success": True}
 
 
 def test_failed_call_can_be_any_tool_and_returns_no_values():

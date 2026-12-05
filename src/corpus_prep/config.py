@@ -198,6 +198,10 @@ class InjectionConfig(_Section):
     context_turns: int
     #: most agent turns after a call that are read for its result
     evidence_turns: int
+    #: a tool with a result field that agents state after at least this
+    #: share of its calls is offered for a turn only when the agent states a
+    #: result value there. A tool with no such field is always offered.
+    offer_fill: float
     #: regular expressions, matched without regard to case. One of them in
     #: the agent's words after a call means the call failed.
     failure_phrases: list[str]

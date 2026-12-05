@@ -107,7 +107,7 @@ catalog:
   min_support: 2                  # conversations a tool must appear in, the larger of count and share applies
   min_support_share: 0.03
   min_field_share: 0.1            # share of a tool's examples a field must appear in
-  min_result_fill: 0.3            # share of a tool's calls after which the agent states a result field
+  min_result_fill: 0.1            # share of a tool's calls after which the agent states a result field
   required_share: 0.6             # at this share an argument is required
   max_tools: 30
   resamples: 20                   # resamples of the conversations for the stability check, 0 skips it
@@ -153,6 +153,7 @@ prompt:
 injection:
   context_turns: 8               # earlier turns shown with a flagged turn
   evidence_turns: 3               # agent turns after a call that are read for its result
+  offer_fill: 0.4                 # a tool with a result field stated this often needs a stated result value to be offered
   # the agent says the call failed, so the result's success field is false
   failure_phrases:
     - "\\b(?:could not|couldn't|cannot|can't|can not|unable to|not able to|wasn't able to|was not able to) (?:find|locate|verify|validate|pull|access|process|complete|confirm)\\b"
