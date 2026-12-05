@@ -171,10 +171,10 @@ The target is a full run on two T4 GPUs in under 9 hours. The setup script start
    !uv run corpus-prep run --config config/kaggle.yaml --run-id full
    ```
 
-5. Keep the output. Saving a notebook version keeps everything under `/kaggle/working`.
+5. Pack the output. This writes `/kaggle/working/full.tar.gz` with the run, the model answer cache and the Ollama logs. Download it from the notebook's output panel.
 
    ```
-   !zip -qr /kaggle/working/full_run.zip runs/full cache
+   !bash scripts/kaggle_pack.sh full
    ```
 
 If the session stops, repeat steps 2 and 4. With `cache/` still in place, answered requests are not sent again.

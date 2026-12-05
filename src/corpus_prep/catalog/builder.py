@@ -41,7 +41,9 @@ def build_catalog(
     6. The model names each tool. Tools with the same name are merged.
     7. Pick-back. The model sees ``pick_back_examples`` turns of each tool
        and picks a tool from the catalog. A tool mostly taken for another
-       one joins it, and one that is placed nowhere is dropped.
+       one joins it. One that is placed nowhere is dropped, unless it is
+       in ``pick_back_keep_share`` of the conversations. Then it stays
+       with ``picked_back`` set to false.
 
     Parameters
     ----------
@@ -202,9 +204,17 @@ def build_catalog(
             return name if n / sum(picks.values()) >= cfg.min_pick_back else "none"
 
         picked = dict(zip([t["name"] for t in tools], llm.map(pick_back, tools), strict=True))
-        kept = [t for t in tools if picked[t["name"]] == t["name"]]
+        own = {t["name"] for t in tools if picked[t["name"]] == t["name"]}
+        kept = []
         for tool in tools:
-            if picked[tool["name"]] not in {t["name"] for t in kept}:
+            if tool["name"] in own:
+                kept.append(tool)
+            elif picked[tool["name"]] in own:
+                continue  # joins the tool it was taken for
+            elif len(tool["support"]) >= cfg.pick_back_keep_share * len(convs):
+                tool["picked_back"] = False
+                kept.append(tool)
+            else:
                 reason = "not picked back"
                 dropped.append(
                     {"operation": tool["operation"], "object": tool["object"], "support": len(tool["support"]), "reason": reason}

@@ -282,19 +282,24 @@ def test_tool_that_rests_on_the_fewest_conversations_is_unstable():
 
 
 @pytest.mark.parametrize(
-    "seen_as, tools, merges, dropped",
+    "seen_as, keep_share, tools, merges, dropped",
     [
-        ("cancel_booking", ["look_up_order", "cancel_booking"], 0, []),
-        ("look_up_order", ["look_up_order"], 1, []),
-        ("none", ["look_up_order"], 0, ["not picked back"]),
+        ("cancel_booking", 1.0, ["look_up_order", "cancel_booking"], 0, []),
+        ("look_up_order", 1.0, ["look_up_order"], 1, []),
+        ("none", 1.0, ["look_up_order"], 0, ["not picked back"]),
+        # the cancel tool is in 2 of 5 conversations
+        ("none", 0.4, ["look_up_order", "cancel_booking"], 0, []),
+        ("look_up_order", 0.4, ["look_up_order"], 1, []),
     ],
 )
-def test_tool_the_model_cannot_pick_back_joins_another_or_goes(seen_as, tools, merges, dropped):
+def test_tool_the_model_cannot_pick_back_joins_another_or_goes(seen_as, keep_share, tools, merges, dropped):
     """The model is shown the cancellation turns and names the tool it thinks was used."""
     convs = [order_conv(k) for k in range(3)] + [cancel_conv(k) for k in range(2)]
     llm = StubLLM(fail_naming=True)
     llm.pick_back = lambda message: seen_as if "cancelled" in message else "look_up_order"
-    catalog = build(convs, llm, cfg=CFG.model_copy(update={"pick_back_examples": 2}))
+    cfg = CFG.model_copy(update={"pick_back_examples": 2, "pick_back_keep_share": keep_share})
+    catalog = build(convs, llm, cfg=cfg)
+    assert [t.get("picked_back", True) for t in catalog["tools"]] == [True] + [seen_as != "none"] * (len(tools) - 1)
     assert [t["name"] for t in catalog["tools"]] == tools
     assert len(catalog["tools"][0]["support"]) == (5 if merges else 3)
     assert [m["by"] for m in catalog["merges"]] == ["pick_back"] * merges

@@ -178,9 +178,11 @@ class CatalogConfig(_Section):
     resamples: int
     min_stability: float
     #: turns per tool that the generator must pick the tool back for, and
-    #: the share of them it must get right. 0 turns skips the test.
+    #: the share of them it must get right. 0 turns skips the test. A tool
+    #: in ``pick_back_keep_share`` of the conversations is not dropped by it.
     pick_back_examples: int
     min_pick_back: float
+    pick_back_keep_share: float
 
 
 class InjectionConfig(_Section):
