@@ -3,6 +3,8 @@
 # two models, the package and the data. Run it from the repository root.
 set -euo pipefail
 
+# the Ollama installer unpacks with zstd, which the Kaggle image lacks
+command -v zstd > /dev/null || apt-get install -y -qq zstd
 curl -fsSL https://ollama.com/install.sh | sh
 
 # One server per GPU. Both read the same model folder, so one pull serves both.
