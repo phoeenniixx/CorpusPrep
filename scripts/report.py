@@ -30,7 +30,7 @@ def placement(convs):
     for c in convs:
         agent = [i for i, t in enumerate(c["turns"]) if t["role"] == "agent"]
         acted = set()
-        for a in c["reference"]["actions"]:
+        for a in (c.get("reference") or {}).get("actions", []):
             i = next((i for i in agent if max(c["turns"][i]["meta"].get("src", [-1])) >= a["turn_idx"]), None)
             if i is not None:
                 acted.add(i)
@@ -88,7 +88,7 @@ def main(run_dir):
             print(f"| `{g['name']}` | {len(g.get('support', []))} | {g.get('description') or ''} |")
         print()
 
-        if all("actions" in (c.get("reference") or {}) for c in mine):
+        if any((c.get("reference") or {}).get("actions") for c in mine):
             n_calls, at, near_a, n_actions, with_call, near_c = placement(mine)
             print("### Placement against the recorded actions\n")
             print("| | Same turn | Within one turn |")

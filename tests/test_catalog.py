@@ -358,6 +358,30 @@ def test_tool_the_model_cannot_pick_back_joins_another_or_goes(seen_as, keep_sha
     assert [d["reason"] for d in catalog["dropped"]] == dropped
 
 
+@pytest.mark.parametrize(
+    "lookups, given, min_fields, tools",
+    [
+        # the cancellations take an order id and return a ship date, like the look-ups
+        (6, "my order is zz{k}5", 2, {"look_up_order": 8}),
+        # 2 conversations are over half of 3, so the two tools are of a size
+        (3, "my order is zz{k}5", 2, {"look_up_order": 3, "cancel_order": 2}),
+        # the cancellations take an email, which the look-ups do not
+        (6, "my email is jo{k}@example.com", 2, {"look_up_order": 6, "cancel_order": 2}),
+        # two shared fields are too few to go by
+        (6, "my order is zz{k}5", 3, {"look_up_order": 6, "cancel_order": 2}),
+    ],
+)
+def test_small_tool_with_no_field_of_its_own_joins_the_larger_one(lookups, given, min_fields, tools):
+    convs = [order_conv(k) for k in range(lookups)] + [
+        conv(f"x{k}", ("C", given.format(k=1000 + k)), ("A", "I cancelled your order, it ships on March 3rd"))
+        for k in range(2)
+    ]
+    llm = StubLLM(fail_naming=True, id_label=lambda v: "order id")
+    catalog = build(convs, llm, cfg=CFG.model_copy(update={"steps": [{"merge_overlap": {"min_fields": min_fields}}]}))
+    assert {t["name"]: len(t["support"]) for t in catalog["tools"]} == tools
+    assert [m["by"] for m in catalog["merges"]] == ["overlap"] * (len(tools) == 1)
+
+
 def test_pick_back_merge_keeps_the_name_of_the_larger_tool():
     """The model takes the 3 look-ups for cancellations, and the 2 cancellations for cancellations."""
     convs = [order_conv(k) for k in range(3)] + [cancel_conv(k) for k in range(2)]

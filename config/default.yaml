@@ -112,15 +112,19 @@ catalog:
   max_tools: 30
   known_kinds: 15                 # kinds of call found so far that the generator sees with each flagged turn, 0 shows none
   describe_batch: 2               # conversations described side by side, each sees the kinds of the batches before
-  kind_similarity: 0.7          # cosine between a call's own wording and the kind picked for it, under it the call is a new kind
+  kind_similarity: 0.85         # cosine between a call's own wording and the kind picked for it, under it the call is a new kind
   recent_kinds: 5                # of those, the kinds used last, the others are the most common ones
   resamples: 20                   # resamples of the conversations for the stability check, 0 skips it
   min_stability: 0.5              # share of resamples in which a tool must reach the support threshold
   steps:                          # run in this order on the named tools
     - pick_back:
-        examples: 6               # turns per tool the generator must pick the tool back for
+        examples: 20              # turns per tool the generator must pick the tool back for
         min_share: 0.5            # share of those picks that must name the tool, or one other tool to merge into
         keep_share: 0.1           # a tool in this share of the conversations is kept even if it is not picked back
+    - merge_overlap:
+        min_overlap: 0.9          # share of a tool's arguments and result fields that a larger tool must have for the two to merge
+        max_size: 0.5             # and the tool is in at most this share of the larger tool's conversations
+        min_fields: 3             # a tool with fewer fields than this is never merged this way
     - result_values:
         min_lift: 5               # a result value must be this many times more common after the tool's calls than in other agent turns
     - argument_descriptions:
