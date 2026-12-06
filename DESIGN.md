@@ -388,6 +388,10 @@ The model client forces JSON output with Ollama structured outputs, runs at temp
 
 Conversations in an unseen corpus can be far longer than the context window. The client counts the tokens of every prompt before sending it. A history that does not fit is cut to its most recent turns, and a prompt that still does not fit is skipped and logged. No prompt is truncated silently.
 
+### Voting on closed questions
+
+A question whose answer is one entry of a closed list can be asked several times. `models.votes` sets how often, and the default is 1. With more, the answers are sampled at `models.vote_temperature` with seeds counted up from the run seed, and the most picked entry is used. A tie goes to the earliest seed. If the top entry has under `models.min_vote_share` of the answers, the question counts as failed, and the caller drops that call or keeps its default. Placement questions, the pick-back check, goal extraction, goal detection and the tool and argument choices of injection are asked this way. Each sampled answer is cached under its own seed, so a rerun gives the same votes.
+
 ### Several GPUs
 
 The model client takes a list of endpoints in `models.endpoints`. The default is one. With two GPUs, one Ollama server runs per GPU, each pinned with `CUDA_VISIBLE_DEVICES` and listening on its own port.
@@ -506,6 +510,10 @@ A small model asked to write a whole tool call in one go can invent a tool or an
 
 Every injected call has `inferred: true`. A call that fails a check is retried or dropped, and the reason is logged.
 
+Not every tool is offered at every flagged turn. A tool with a result field that agents state after at least `injection.offer_fill` of its calls is offered only where the agent states a value for one of its result fields. A tool whose results agents rarely state is always offered. This keeps a lookup from being injected at a turn where the agent only asks the next question.
+
+The tool, the arguments and the goal are closed questions, so they can be put to a vote, see Models.
+
 ### Tool results
 
 Results are recovered from what the agent says after the call, because a human agent reads the result off a screen and then says it.
@@ -537,6 +545,15 @@ One prompt holding every goal's steps and policies would be long, and most of it
 6. Conflicting policies become conditional rules if a condition in the data separates them, else the clear majority wins, else both are dropped.
 7. Code fills template files. One template is the tool rules section of the base prompt, which states the rules that injection and the contradiction check already enforce on the data. Call `load_workflow` once the customer's problem is clear, and again if the customer raises another issue. Take every tool argument from earlier in the conversation. Never state a value that disagrees with a tool result. Optional model smoothing is off by default and followed by a check that every policy and number survived.
 8. The base prompt and each workflow are capped at a share of the maximum sequence length, and the lowest-support policies go first when over.
+   Before the text is written, the prompt steps named in `prompt.steps` run in order on the goals and policies. Each is a plug-in class, like a catalog step.
+
+   - `merge_goals` joins two goals that call the same set of tools and whose names are close by embedding, such as `get_refund` and `check_refund`. The larger goal keeps its name, and the steps are derived again from the conversations of both.
+   - `policy_rules` has the model restate each policy quote as one sentence about customers in general. A quote the model does not take for a company rule is dropped. So is a rule that speaks as the agent, changes a number or strays from the quote by embedding.
+   - `goal_descriptions` has the model write one sentence per goal that starts with "The customer". The goal list of the base prompt and goal detection use it.
+
+   Two rules keep step names specific. A customer value of a type listed in `prompt.vague_types`, such as `id` or `date`, becomes an "ask for" step only when a tool took it as an argument, and the step is named after that argument. In the catalog, a label that only names its type, such as "date", takes the most frequent specific label of that type that the call does not have yet.
+
+   After a `call` step, the workflow tells the agent which result fields to pass on. A field that human agents state after most calls is always told. A rarer one is told only when the customer asks, unless the tool has no commonly stated field, in which case it is offered as the answer.
 9. A refinement loop replays on 20% of train held back. The generator proposes edits from the replay misses. An edit adds a policy, drops a policy, reorders a step or switches a step between required and optional. An added policy must cite a quote, as in step 1. The loop keeps an edit only if it beats the bootstrap noise, and it stops after 3 rounds.
 
 Goal detection scores each goal at every customer turn. The generator picks one goal from the corpus's goal list, or `none`, a configured number of times. Each pick uses its own seed derived from the run seed. A goal's score is the share of picks it got. Above the load band the workflow loads, in the wait band the pipeline checks again at the next customer turn, and at the end an ambiguous goal drops the conversation while an unknown goal keeps the base prompt and is tagged `goal: unknown`. The bands and end actions are config values. `load_workflow` is left out of catalog scoring.
@@ -647,7 +664,9 @@ class PromptRuntime(ABC):
 
 Runtimes are used wherever the model acts as the agent. That covers replay, the prompt and data agreement check, replay in the refinement loop and the optional rendered export. The pipeline's own steps call the model client directly with structured output. An unparseable reply counts as a miss, is logged, and adds to a parse failure rate per runtime. Retries default to 0. A conformance test suite checks any runtime on a fixed history, a set of known replies and a render then parse round trip.
 
-Every plug-in kind loads the same way. That covers datasets, cleaners, sanitizers, structural signal rules, semantic type handlers and runtimes. Config names a plug-in by a built-in short name, by an import path such as `their_pkg.module:TheirRuntime`, or by an entry point name from an installed package.
+Every plug-in kind loads the same way. That covers datasets, cleaners, sanitizers, structural signal rules, catalog steps, prompt steps, semantic type handlers and runtimes.
+
+The stages themselves have no corpus-specific code. What differs for one corpus goes in its config entry. Next to its dataset, cleaners and split, an entry of `corpora` can hold `placement`, `catalog` and `prompt` blocks with the keys that differ for that corpus, such as its own list of label sources or catalog steps. A block is merged over the global section of the same name. Config names a plug-in by a built-in short name, by an import path such as `their_pkg.module:TheirRuntime`, or by an entry point name from an installed package.
 
 ## Evaluation
 
