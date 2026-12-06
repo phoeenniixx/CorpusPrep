@@ -487,10 +487,11 @@ The catalog is the set of tools the trained agent will be able to call. Each ent
 The catalog is built from train, frozen, and injection may only choose tools from it.
 
 1. The placement cascade finds agent turns where a system must have been used.
-2. The model describes each with an `operation` from a verb list, an `object`, `inputs` chosen from extracted entities, and an `output`.
+2. The model describes each with an `operation` from a verb list, an `object`, `inputs` chosen from extracted entities, and an `output`. The turns are described in order, and the prompt lists the kinds of call found so far by a short name such as "look up flight". The list holds the most common kinds and the ones used last. The model words the call and then picks an entry or "new". The pick counts when the two wordings are close by embedding. Conversations run in small batches, and each sees the kinds of the batches before it, so the result does not depend on which GPU answers first.
 3. Code groups descriptions by operation and object, merges near-duplicates by string similarity and embeddings, and logs every merge. An input seen in most of a group's examples becomes a required argument, and the rest are optional. A tool needs support from at least 2 conversations, and the catalog holds at most 30 tools. Over that limit, the most similar low-support tools are merged until it fits.
 4. The model writes a snake_case name, a description and a result schema for each group.
 5. Code checks coverage, flags overlapping tools and records each tool's supporting conversation ids.
+6. Catalog steps run on the named tools, in the order the config lists them. `pick_back` has the model pick a tool for sample turns of each tool and merges or drops a tool it cannot pick back. `merge_overlap` folds a small tool into a much larger one that has nearly all of its arguments and result fields. `result_values` keeps a value of a status field only if agents say it far more often after that tool's calls than elsewhere. `argument_descriptions` has the model write one line per argument.
 
 A corpus where agents rarely use a system can end with an empty catalog. The run then exports the conversations without tools and warns. The review report gives the share of agent turns that placement flagged, so the user can tell a corpus with no tool use from a placement failure.
 

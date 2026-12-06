@@ -51,7 +51,7 @@ In placement, catalog building and injection the model picks from a closed list 
 | Split | A seeded train, dev and held-out split per corpus, saved in `manifest.json`. |
 | Entities | Tags values in each turn by type (id, date, money, name and so on). Mostly regex, with spaCy for names. Each type knows how to compare and how to speak its values. |
 | Placement | Decides which agent turns follow a tool call. Several cheap sources vote: structural rules, seed phrases from config, patterns mined from the corpus, and the model on a sample of turns. A classifier trained on the combined votes handles the rest, and the model answers only for turns the classifier is unsure about. |
-| Catalog | The model describes each flagged turn as an operation, an object, inputs and outputs. Code groups the descriptions into tools, merges duplicates, and drops tools that are rare, unstable under resampling, or that the model can't pick back from the finished catalog. |
+| Catalog | The model describes each flagged turn as an operation, an object, inputs and outputs. With each turn it sees the short names of the kinds of call found so far and picks one or gives a new one. Code groups the descriptions into tools, merges duplicates, and drops tools that are rare, unstable under resampling, or that the model can't pick back from the finished catalog. |
 | Prompt | One model call per conversation gives the customer's goal and the agent's policy sentences. Code derives the steps of each goal from the data, with their order and fallbacks. The result is one base prompt and one workflow per goal. |
 | Injection | For each flagged turn the model picks a tool, then arguments from the values said so far. The result is read off what the agent says next, and a field the agent does not state is left out. A `load_workflow` call is added where the customer's goal becomes clear. |
 | Sanitize | Fixes agent turns that disagree with a tool result or a policy. Rewrites turns for speech (numbers as words, no URLs). Marks repeats of a stock phrasing beyond a cap as not trained on. |
@@ -61,7 +61,8 @@ Three rules apply to all stages.
 
 - Annotations that come with a corpus, such as ABCD's recorded agent actions, are used only to score the output. No stage reads them.
 - An inferred call is marked `inferred`, and each of its argument values appears earlier in the conversation.
-- Runs are seeded, model answers are cached, and embeddings run on the CPU, so a rerun on the same machine gives the same files.
+- Runs are seeded, model answers are cached, and embeddings run on the CPU, so a rerun with the cache in place gives the same files. A run without the cache can differ, see Results.
+- A closed question to the model can be asked several times, and the most picked answer is used (`models.votes`, 1 by default and 3 on Kaggle).
 
 ## Scope of the MVP
 
@@ -69,7 +70,7 @@ Three rules apply to all stages.
 | --- | --- | --- |
 | Use cases | `product_defect` and `account_access` flows | Instruction ids `flight-12` and `flight-6` |
 | Train conversations for placement | Up to 500 | Up to 500 |
-| Train conversations for catalog and prompt | 100 | 80 |
+| Train conversations for catalog and prompt | 100, and 250 on Kaggle | 80, and 250 on Kaggle |
 | Exported conversations | 100 | 60 |
 
 One language model does all the model work, `qwen3:4b` through Ollama with thinking off. `nomic-embed-text` gives the embeddings. Both names are config values.
@@ -83,23 +84,56 @@ Left out of the MVP, and described in DESIGN.md:
 
 ## Results
 
-From a local run on the sizes above. All 160 conversations were exported and none dropped.
+From the Kaggle run with `config/kaggle.yaml`, which took 3 hours 40 minutes on two T4 GPUs and sent about 27,000 model requests. The notebook with the run and its output is at https://www.kaggle.com/code/arian32/corpusprep. All 160 conversations were exported and none dropped. `scripts/report.py runs/<run_id>` prints these numbers for any run.
 
 | | ABCD | Taskmaster-2 |
 | --- | --- | --- |
-| Tools found | 8 | 3 |
-| Goals found | 8 | 1 |
-| Tool calls | 307 (3.1 per conversation) | 220 (3.7 per conversation) |
-| Calls that return only `success` | 90% | 1% |
+| Tools found | 8 | 5 |
+| Goals found | 7 | 3 |
+| Tool calls | 337 (3.4 per conversation) | 230 (3.8 per conversation) |
+| Calls on the most used tool | 48%, `look_up_account` | 56%, `check_flight` |
+| Calls that return only `success` | 68% | 1% |
 | Conversations with a loaded workflow | 100% | 100% |
 
-ABCD records what the human agent did, so its calls can be scored. 76% of the injected calls are at a turn where the human acted, and 75% of the human's actions got a call. This checks where a call is placed. It does not check the tool or the arguments. Taskmaster-2 has no such record and is not scored.
+ABCD records what the human agent did, so the place of its calls can be scored. An action counts for the first agent turn after it.
+
+| | Same turn | Within one agent turn |
+| --- | --- | --- |
+| Turns with a call that follow a recorded action | 57% | 84% |
+| Recorded actions that got a call | 69% | 96% |
+
+The same-turn numbers are low because ABCD often logs an action one turn before or after the agent's message about it. This score checks where a call is placed. It does not check the tool or the arguments. Taskmaster-2 has no such record and is not scored.
+
+### What the notebook reports
+
+The notebook ends with a report on each dataset. In short it says this.
+
+ABCD, customer support chats about returns, refunds and account access:
+
+- 100 conversations were exported with 337 tool calls, 3.4 per conversation.
+- The pipeline found 8 tools. `look_up_account` has 163 of the calls. The others check an order, a refund, a membership level or an address, update a refund, create a temporary password and send a reset link.
+- It found 7 customer goals. The largest are `return_item`, `get_account` and `change_password`.
+- 96% of the actions the human agents took have a call within one agent turn.
+- 68% of the calls return only `success`.
+- 62 flagged turns got no call. Most had no value for an argument yet, or an earlier call already covered them.
+
+Taskmaster-2, spoken flight booking dialogues:
+
+- 60 conversations were exported with 230 tool calls, 3.8 per conversation.
+- The pipeline found 5 tools. `check_flight` has 129 of the calls and `create_booking` 55. The others calculate a price, check a booking and send a confirmation.
+- It found 3 customer goals. `book_flight` covers 242 of the 250 conversations.
+- 1% of the calls return only `success`. The others carry a departure time, an airline, a price or a status.
+- 88 flagged turns got no call. In 74 of them the agent states no result of any tool.
+
+The report also shows one exported conversation per dataset with its calls and results.
 
 Known problems:
 
 - Most ABCD calls return only `success`, because agents there rarely say what the system showed.
-- ABCD agents ask for several values and then act once. The pipeline sometimes places a call after each value.
-- Some tools have arguments that only a few of their calls used.
+- The catalog differs between runs that do not share a cache. The model's answers vary slightly from one GPU session to the next, and each description depends on the kinds found before it. From the same placement, one run gave Taskmaster-2 three tools (`check_flight`, `create_booking`, `calculate_flight_price`) and the run above gave five, with `check_booking` and `send_flight_confirmation` on top.
+- 74 flagged Taskmaster-2 turns got no call, because the agent states no result of any tool there.
+- Text values are sometimes wrong, such as an airline argument of "United Non-Stop". Status fields can hold words that are not a status, such as "will that work".
+- Some goals are one need under two names, such as `get_account` and `get_username`.
 - Some kept policies are not company rules. They are sentences that several agents said in the same words.
 
 These numbers are from `qwen3:4b`. A larger model has not been tried. The model name is a config value.
@@ -179,6 +213,17 @@ The target is a full run on two T4 GPUs in under 9 hours. The setup script start
    !bash scripts/kaggle_pack.sh full
    ```
 
+6. Optional. Show the results in the notebook and save them into the run folder. Do this before step 5 to have the report in the archive.
+
+   ```python
+   from IPython.display import Markdown
+   out = !uv run python scripts/report.py runs/full
+   report = "\n".join(out)
+   with open("runs/full/report.md", "w") as f:
+       f.write(report)
+   Markdown(report)
+   ```
+
 If the session stops, repeat steps 2 and 4. With `cache/` still in place, answered requests are not sent again.
 
-The Kaggle run has not been done yet, so its timing is not known. The estimate is about 8,000 model requests for a full run.
+The full run took 3 hours 40 minutes. The notebook of that run is at https://www.kaggle.com/code/arian32/corpusprep.
